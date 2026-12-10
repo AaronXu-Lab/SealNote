@@ -1,4 +1,5 @@
 import Foundation
+import GoogleSignIn
 import AppKit
 import SwiftUI
 
@@ -46,6 +47,12 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
             #endif
+        }
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls {
+            _ = GIDSignIn.sharedInstance.handle(url)
         }
     }
 

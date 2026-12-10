@@ -115,6 +115,7 @@ final class VaultStore: ObservableObject {
     @Published private(set) var cloudNoteDownloadStates: [String: CloudNoteDownloadState] = [:]
     #endif
 
+    let googleDriveAccountID: String?
     private let storage: VaultStorage
     private let cryptoService = CryptoService.shared
     private let keyStore: KeyStore
@@ -127,6 +128,7 @@ final class VaultStore: ObservableObject {
     /// Serial off-main lane for all disk mutations, so concurrent saves neither
     /// interleave on disk nor block the main actor (P0/P1-2).
     private let fileIO = VaultFileIO()
+    private var initializationInProgress = false
 
     private var vaultId: String?
     private var currentKey: CryptoKit.SymmetricKey?
@@ -191,8 +193,14 @@ final class VaultStore: ObservableObject {
         let resolvedSettings = settings ?? .shared
         if let storage {
             self.storage = storage
+            self.googleDriveAccountID = nil
             self.usesResolvedStorage = false
+        } else if let accountID = GoogleDriveSyncStore.shared.selectedAccountID {
+            self.storage = GoogleDriveSyncStore.shared.storage(for: accountID)
+            self.googleDriveAccountID = accountID
+            self.usesResolvedStorage = true
         } else {
+            self.googleDriveAccountID = nil
             self.storage = Self.resolveStorage(
                 pinned: resolvedSettings.pinnedStorageRoot,
                 iCloudAvailable: ICloudVaultStorage.shared.isAvailable
@@ -308,6 +316,11 @@ final class VaultStore: ObservableObject {
     var storageContainerURL: URL? { storage.containerURL }
 
     var isUsingICloudStorage: Bool { storage is ICloudVaultStorage }
+
+    func syncGoogleDriveNow() async {
+        guard state == .ready, let googleDriveAccountID, let root = storage.containerURL else { return }
+        await GoogleDriveSyncStore.shared.syncNow(vault: self, root: root, accountID: googleDriveAccountID, fileIO: fileIO)
+    }
 
     #if os(iOS)
     // Derived data only: VaultStore remains the owner of all note mutations.
@@ -682,11 +695,17 @@ final class VaultStore: ObservableObject {
     #endif
 
     func initialize() async {
+        guard !initializationInProgress else { return }
+        initializationInProgress = true
+        defer { initializationInProgress = false }
         #if os(iOS)
         // Clear the previous failure before loading; iOS keeps its error surface visible during retry.
         if case .error = state { state = .loading }
         #endif
         do {
+            if vaultId == nil, let googleDriveAccountID, let root = storage.containerURL {
+                try await GoogleDriveSyncStore.shared.prepare(accountID: googleDriveAccountID, root: root, fileIO: fileIO)
+            }
             let prepared = try await Task.detached(priority: .userInitiated) { [storage] in
                 try await Self.prepareIndex(storage: storage, fallbackIndex: NoteIndex(), initializeStorage: true)
             }.value
@@ -694,13 +713,14 @@ final class VaultStore: ObservableObject {
             vaultId = identityStore.resolveVaultId(
                 containerURL: storage.containerURL,
                 index: noteIndex,
+                useLegacyIdentity: googleDriveAccountID == nil,
                 validate: { [weak self] candidate in
                     self?.canDecryptExistingEncryptedNote(withCandidate: candidate) ?? false
                 }
             )
             needsKeyExport = settings.needsKeyExportPending
             #if os(iOS)
-            if usesResolvedStorage {
+            if usesResolvedStorage && googleDriveAccountID == nil {
                 let resolution = Self.resolveStorage(
                     pinned: settings.pinnedStorageRoot,
                     iCloudAvailable: ICloudVaultStorage.shared.isAvailable
@@ -721,11 +741,14 @@ final class VaultStore: ObservableObject {
             }
             if pendingDownloadCount == 0 {
                 handlePendingDownloads(0)
-                seedDefaultNotesIfNeeded()
+                if googleDriveAccountID == nil { seedDefaultNotesIfNeeded() }
             } else {
                 handlePendingDownloads(pendingDownloadCount)
             }
             state = .ready
+            if googleDriveAccountID != nil, let root = storage.containerURL {
+                GoogleDriveSyncStore.shared.observeChanges(in: root, vault: self)
+            }
             #if os(iOS)
             await cleanupAbandonedIPadDrafts()
             resumeAutomaticCloudDownloads()

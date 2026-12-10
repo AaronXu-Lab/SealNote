@@ -281,13 +281,18 @@ struct HomeView: View {
                 .dsCanvasBackground()
 
         case .error(let message):
-            SNErrorState(title: "无法载入笔记", message: message, isRetrying: isRetryingInitialization) {
-                guard !isRetryingInitialization else { return }
-                initializationRetryMessage = message
-                isRetryingInitialization = true
-                Task {
-                    await vaultStore.initialize()
-                    isRetryingInitialization = false
+            VStack {
+                SNErrorState(title: "无法载入笔记", message: message, isRetrying: isRetryingInitialization) {
+                    guard !isRetryingInitialization else { return }
+                    initializationRetryMessage = message
+                    isRetryingInitialization = true
+                    Task {
+                        await vaultStore.initialize()
+                        isRetryingInitialization = false
+                    }
+                }
+                if vaultStore.googleDriveAccountID != nil {
+                    Button("打开存储设置") { openSettings(route: .data) }
                 }
             }
 

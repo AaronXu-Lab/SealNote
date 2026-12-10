@@ -17,6 +17,10 @@ final class LocalFallbackStorage: VaultStorage, @unchecked Sendable {
         _containerURL = documentsURL.appendingPathComponent("Seal Note")
     }
 
+    init(containerURL: URL) {
+        _containerURL = containerURL
+    }
+
     func initializeVault() async throws {
         guard let container = containerURL else {
             throw StorageError.directoryCreationFailed

@@ -795,50 +795,11 @@ private struct DataSettingsView: View {
 
     var body: some View {
         SWPanelStack {
-            SWSectionPanel("同步") {
-                SWSettingsRow(syncTitle, subtitle: syncSubtitle, systemImage: syncIcon, tint: syncTint) {
-                    AUIButton("刷新", variant: .light, size: .sm) {
-                        Task { await vaultStore.refreshFromStorage() }
-                    }
-                    .font(DS.caption())
-                }
-                SWRowDivider()
-                SWSettingsRow(
-                    "存储位置",
-                    subtitle: vaultStore.isUsingICloudStorage ? "iCloud Drive" : "仅本机",
-                    systemImage: vaultStore.isUsingICloudStorage ? "icloud" : "internaldrive",
-                    tint: DS.textSecondary
-                ) {
-                    EmptyView()
-                }
-                if vaultStore.storageRootMismatch {
-                    SWRowDivider()
-                    SWSettingsRow(
-                        "iCloud 暂时不可用",
-                        subtitle: "正在临时使用本机存储，iCloud 恢复后会自动切回",
-                        systemImage: "exclamationmark.icloud",
-                        tint: DS.destructive
-                    ) {
-                        EmptyView()
-                    }
-                }
-                if vaultStore.strandedLocalDataDetected {
-                    SWRowDivider()
-                    Button {
-                        Task { try? await vaultStore.mergeLocalDataIntoICloud() }
-                    } label: {
-                        SWSettingsRow(
-                            "合并本机笔记到 iCloud",
-                            subtitle: "把 iCloud 退出登录期间保存在本机的笔记合并进来",
-                            systemImage: "arrow.triangle.merge",
-                            tint: DS.link
-                        ) {
-                            EmptyView()
-                        }
-                    }
-                    .buttonStyle(.plain)
+            if vaultStore.googleDriveAccountID == nil { originalStoragePanel }
+
+            SWSectionPanel {
+                GoogleDriveSettings()
                     .auiListRowInsets()
-                }
             }
 
             SWSectionPanel("回收站", footer: "回收站笔记将在删除 30 天后自动永久删除。") {
@@ -938,6 +899,54 @@ private struct DataSettingsView: View {
                        operation: { try await clearEmptyNotes() },
                        onSuccess: { showOperationResult = true }) {
             Text("正文为空的可读笔记会移到回收站，可以恢复。")
+        }
+    }
+
+    private var originalStoragePanel: some View {
+        SWSectionPanel("同步") {
+            SWSettingsRow(syncTitle, subtitle: syncSubtitle, systemImage: syncIcon, tint: syncTint) {
+                AUIButton("刷新", variant: .light, size: .sm) {
+                    Task { await vaultStore.refreshFromStorage() }
+                }
+                .font(DS.caption())
+            }
+            SWRowDivider()
+            SWSettingsRow(
+                "存储位置",
+                subtitle: vaultStore.isUsingICloudStorage ? "iCloud Drive" : "仅本机",
+                systemImage: vaultStore.isUsingICloudStorage ? "icloud" : "internaldrive",
+                tint: DS.textSecondary
+            ) {
+                EmptyView()
+            }
+            if vaultStore.storageRootMismatch {
+                SWRowDivider()
+                SWSettingsRow(
+                    "iCloud 暂时不可用",
+                    subtitle: "正在临时使用本机存储，iCloud 恢复后会自动切回",
+                    systemImage: "exclamationmark.icloud",
+                    tint: DS.destructive
+                ) {
+                    EmptyView()
+                }
+            }
+            if vaultStore.strandedLocalDataDetected {
+                SWRowDivider()
+                Button {
+                    Task { try? await vaultStore.mergeLocalDataIntoICloud() }
+                } label: {
+                    SWSettingsRow(
+                        "合并本机笔记到 iCloud",
+                        subtitle: "把 iCloud 退出登录期间保存在本机的笔记合并进来",
+                        systemImage: "arrow.triangle.merge",
+                        tint: DS.link
+                    ) {
+                        EmptyView()
+                    }
+                }
+                .buttonStyle(.plain)
+                .auiListRowInsets()
+            }
         }
     }
 
@@ -1140,7 +1149,7 @@ private struct AboutView: View {
             }
 
             SWSectionPanel("说明") {
-                SWSettingsRow("iCloud 同步", subtitle: "笔记文件保存在 iCloud Drive 中，可在多设备间同步。", systemImage: "icloud") {
+                SWSettingsRow("云盘同步", subtitle: "可使用 iCloud Drive 或 Google Drive 在多设备间同步笔记。", systemImage: "icloud") {
                     EmptyView()
                 }
                 SWRowDivider()

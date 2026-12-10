@@ -143,16 +143,19 @@ struct MacSettingsView: View {
             }
 
             macPanel("存储") {
-                AUIItem(
-                    vaultStore.isUsingICloudStorage ? "iCloud 文件夹" : "本地文件夹",
-                    description: vaultStore.isUsingICloudStorage ? "笔记文件直接位于 iCloud Drive 公开文件夹中。" : "当前未使用 iCloud，已回退到本地存储。",
-                    leading: .icon(vaultStore.isUsingICloudStorage ? "icloud" : "folder")
-                ) {
-                    AUIButton("打开存储文件夹", systemImage: "folder", iconOnly: true, variant: .ghost) {
-                        openStorageFolder()
+                if vaultStore.googleDriveAccountID == nil {
+                    AUIItem(
+                        vaultStore.isUsingICloudStorage ? "iCloud 文件夹" : "本地文件夹",
+                        description: vaultStore.isUsingICloudStorage ? "笔记文件直接位于 iCloud Drive 公开文件夹中。" : "当前未使用 iCloud，已回退到本地存储。",
+                        leading: .icon(vaultStore.isUsingICloudStorage ? "icloud" : "folder")
+                    ) {
+                        AUIButton("打开存储文件夹", systemImage: "folder", iconOnly: true, variant: .ghost) {
+                            openStorageFolder()
+                        }
+                        .help("打开存储文件夹")
                     }
-                    .help("打开存储文件夹")
                 }
+                GoogleDriveSettings()
             }
 
             macPanel("主题") {

@@ -37,11 +37,21 @@ final class VaultIdentityStore {
     ///    key decrypts an existing encrypted note (`validate`). Non-validating
     ///    candidates are left untouched as inert orphans.
     /// 4. Nothing to go on → mint a fresh UUID and persist it.
-    func resolveVaultId(containerURL: URL?, index: NoteIndex, validate: (String) -> Bool) -> String {
+    func resolveVaultId(
+        containerURL: URL?, index: NoteIndex, useLegacyIdentity: Bool = true, validate: (String) -> Bool
+    ) -> String {
         if let descriptor = loadDescriptor(containerURL: containerURL) {
-            reconcileKeychain(to: descriptor.vaultId)
-            defaults.set(descriptor.vaultId, forKey: Self.vaultIdDefaultsKey)
+            if useLegacyIdentity {
+                reconcileKeychain(to: descriptor.vaultId)
+                defaults.set(descriptor.vaultId, forKey: Self.vaultIdDefaultsKey)
+            }
             return descriptor.vaultId
+        }
+
+        guard useLegacyIdentity else {
+            let fresh = UUID().uuidString
+            persist(vaultId: fresh, containerURL: containerURL, cacheInLegacyDefaults: false)
+            return fresh
         }
 
         if let cached = defaults.string(forKey: Self.vaultIdDefaultsKey), !cached.isEmpty {
@@ -66,8 +76,8 @@ final class VaultIdentityStore {
 
     // MARK: - Persistence
 
-    private func persist(vaultId: String, containerURL: URL?) {
-        defaults.set(vaultId, forKey: Self.vaultIdDefaultsKey)
+    private func persist(vaultId: String, containerURL: URL?, cacheInLegacyDefaults: Bool = true) {
+        if cacheInLegacyDefaults { defaults.set(vaultId, forKey: Self.vaultIdDefaultsKey) }
         writeDescriptor(
             VaultDescriptor(vaultId: vaultId, createdAt: Date(), schemaVersion: Self.currentSchemaVersion),
             containerURL: containerURL
