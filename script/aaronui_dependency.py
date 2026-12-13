@@ -14,7 +14,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", choices=["local", "github"])
     parser.add_argument("--path", default="../AaronUI-SwiftUI", help="Local package path relative to SealNote's root")
-    parser.add_argument("--version", default="0.4.2", help="Minimum GitHub version (original requirement: 0.4.2)")
+    parser.add_argument("--version", default="1.5.0", help="Exact GitHub version (default: %(default)s)")
     args = parser.parse_args()
     if args.source == "local":
         package = (ROOT / args.path).resolve()
@@ -31,8 +31,8 @@ def main():
             parser.error("Version must use X.Y.Z format")
         kind = "XCRemoteSwiftPackageReference"
         body = (f'\t\t\tisa = {kind};\n\t\t\trepositoryURL = "{URL}";\n'
-                '\t\t\trequirement = {\n\t\t\t\tkind = upToNextMajorVersion;\n'
-                f'\t\t\t\tminimumVersion = {args.version};\n\t\t\t}};\n')
+                '\t\t\trequirement = {\n\t\t\t\tkind = exactVersion;\n'
+                f'\t\t\t\tversion = {args.version};\n\t\t\t}};\n')
 
     source = PROJECT.read_text()
     pattern = rf'\t\t{REFERENCE} /\* XC(?:Remote|Local)SwiftPackageReference "AaronUI-SwiftUI" \*/ = \{{\n.*?\n\t\t\}};\n'
@@ -51,7 +51,7 @@ def main():
         source = source.replace(marker, f"/* Begin {kind} section */\n{declaration}{end}\n\n{marker}", 1)
     source = re.sub(r'/\* Begin XCLocalSwiftPackageReference section \*/\n/\* End XCLocalSwiftPackageReference section \*/\n\n', '', source)
     PROJECT.write_text(source)
-    print(f"AaronUI source: {args.source} ({args.path if args.source == 'local' else args.version + ' ..< ' + str(int(args.version.split('.')[0]) + 1) + '.0.0'})")
+    print(f"AaronUI source: {args.source} ({args.path if args.source == 'local' else args.version})")
     print("Build SealNote or SealNoteMac to resolve packages and refresh Package.resolved.")
 
 

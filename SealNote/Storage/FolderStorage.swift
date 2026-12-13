@@ -1,31 +1,31 @@
 import Foundation
 
-final class LocalFallbackStorage: VaultStorage, @unchecked Sendable {
-    static let shared = LocalFallbackStorage()
+final class FolderStorage: VaultStorage, @unchecked Sendable {
+    nonisolated let containerURL: URL?
+    nonisolated var isAvailable: Bool { containerURL != nil }
+    nonisolated let scoped: Bool
+    nonisolated let cache: Bool
 
-    private let _containerURL: URL?
-    nonisolated var containerURL: URL? {
-        _containerURL
+    nonisolated init(containerURL: URL?, scoped: Bool = false, cache: Bool = false) {
+        self.containerURL = containerURL
+        self.scoped = scoped && containerURL?.startAccessingSecurityScopedResource() == true
+        self.cache = cache
     }
 
-    nonisolated var isAvailable: Bool {
-        true
-    }
-
-    private init() {
-        let documentsURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
-        _containerURL = documentsURL.appendingPathComponent("Seal Note")
-    }
-
-    init(containerURL: URL) {
-        _containerURL = containerURL
+    deinit {
+        if scoped { containerURL?.stopAccessingSecurityScopedResource() }
     }
 
     func initializeVault() async throws {
         guard let container = containerURL else {
-            throw StorageError.directoryCreationFailed
+            throw StorageError.locationUnavailable
         }
 
+        if !cache { try StorageLocation.validateFolder(container) }
+        if !FileManager.default.fileExists(atPath: container.appendingPathComponent("notes.json").path) {
+            if cache { try FileManager.default.createDirectory(at: container, withIntermediateDirectories: true) }
+            try await saveIndex(NoteIndex())
+        }
         let directories = [
             container,
             container.appendingPathComponent("trash"),
@@ -48,7 +48,7 @@ final class LocalFallbackStorage: VaultStorage, @unchecked Sendable {
 
     func loadIndex() throws -> NoteIndex? {
         guard let url = notesIndexURL else {
-            throw StorageError.directoryCreationFailed
+            throw StorageError.locationUnavailable
         }
 
         guard FileManager.default.fileExists(atPath: url.path) else {
@@ -56,16 +56,20 @@ final class LocalFallbackStorage: VaultStorage, @unchecked Sendable {
         }
 
         let data = try Data(contentsOf: url)
-        return try JSONDecoder.default.decode(NoteIndex.self, from: data)
+        let index = try JSONDecoder.default.decode(NoteIndex.self, from: data)
+        guard index.entries.allSatisfy({
+            StorageLocation.safeComponent($0.fileName) && StorageLocation.safeComponent($0.noteId)
+        }) else { throw StorageError.invalidData }
+        return index
     }
 
     func saveIndex(_ index: NoteIndex) throws {
         guard let url = notesIndexURL else {
-            throw StorageError.directoryCreationFailed
+            throw StorageError.locationUnavailable
         }
 
         let data = try JSONEncoder.default.encode(index)
-        try data.write(to: url, options: .atomic)
+        try coordinatedVaultWrite(data: data, to: url)
         postVaultStorageMutation(at: url)
         MaintenanceLogStore.shared.record("index_saved", fields: [
             "entries": index.entries.count,
@@ -77,7 +81,7 @@ final class LocalFallbackStorage: VaultStorage, @unchecked Sendable {
 
     func listMarkdownFiles(in location: NoteFileLocation) throws -> [URL] {
         guard let container = containerURL else {
-            throw StorageError.directoryCreationFailed
+            throw StorageError.locationUnavailable
         }
         let dirURL = location == .notes ? container : container.appendingPathComponent(location.rawValue)
         return try listMarkdownFilesInDirectory(dirURL)
@@ -93,7 +97,7 @@ final class LocalFallbackStorage: VaultStorage, @unchecked Sendable {
 
     func saveMarkdownFile(_ file: MarkdownNoteFile, at url: URL) throws {
         let data = try file.render()
-        try data.write(to: url, options: .atomic)
+        try coordinatedVaultWrite(data: data, to: url)
         postVaultStorageMutation(at: url)
         MaintenanceLogStore.shared.record("markdown_saved", fields: [
             "note_id": file.noteId,
@@ -138,7 +142,7 @@ final class LocalFallbackStorage: VaultStorage, @unchecked Sendable {
 
     func createConflictCopy(for url: URL) throws -> URL {
         guard let container = containerURL else {
-            throw StorageError.directoryCreationFailed
+            throw StorageError.locationUnavailable
         }
         let timestamp = Int(Date().timeIntervalSince1970)
         let filename = url.deletingPathExtension().lastPathComponent

@@ -29,6 +29,6 @@ internal class DriveAuthorization(context: Context) {
     suspend fun clearToken(token: String) = client.clearToken(ClearTokenRequest.builder().setToken(token).build()).await()
 
     private companion object {
-        val scope = Scope("https://www.googleapis.com/auth/drive.appdata")
+        val scope = Scope("https://www.googleapis.com/auth/drive.file")
     }
 }

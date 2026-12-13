@@ -1,6 +1,9 @@
 package com.xuweinan.sealnote.android.sync
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import com.xuweinan.sealnote.android.data.VaultRepository
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -36,10 +39,13 @@ internal data class SyncStatus(
 )
 
 internal class SyncController(
-    private val context: Context,
-    private val engine: RevisionSync,
+    private val context: SealNoteApplication,
+    private val vault: VaultRepository,
 ) {
-    private val prefs = context.getSharedPreferences("drive_sync", Context.MODE_PRIVATE)
+    private val prefs = context.locations
+    private val engine = RevisionSync(LocalRevisions(vault))
+    private val _location = MutableStateFlow(prefs.getString("label", null))
+    val location = _location.asStateFlow()
     private val mutex = Mutex()
     private val auth = DriveAuthorization(context)
     private val _status = MutableStateFlow(readStatus())
@@ -49,6 +55,7 @@ internal class SyncController(
 
     fun scheduleForeground() = enqueue(ExistingWorkPolicy.KEEP)
     fun scheduleAfterWrite() {
+        if (status.value.account != null) prefs.edit().putBoolean("pending", true).apply()
         _status.update { current ->
             if (current.enabled && current.phase == SyncPhase.READY) current.copy(phase = SyncPhase.QUEUED)
             else current
@@ -86,28 +93,44 @@ internal class SyncController(
         )
     }
 
-    suspend fun connect(token: String) = withContext(Dispatchers.IO) {
+    private fun requireSettled() {
+        if (status.value.account != null) check(status.value.phase == SyncPhase.READY && !prefs.getBoolean("pending", false))
+    }
+
+    suspend fun selectTree(uri: Uri) = withContext(Dispatchers.IO) {
         mutex.withLock {
-            _status.value = status.value.copy(phase = SyncPhase.RUNNING)
-            try {
-                val drive = DriveApi(token)
-                val actual = drive.account()
-                val bound = status.value.account
-                if (bound != null && bound.id != actual.id) throw DifferentAccountException()
-                check(prefs.edit().putString("account_id", actual.id).putString("account_email", actual.email)
-                    .putBoolean("enabled", true).commit())
-                _status.value = status.value.copy(account = actual, enabled = true)
-                schedulePeriodic()
-                // Persist a job as well so process death after consent cannot strand the first sync.
-                scheduleForeground()
-                engine.synchronize(drive, actual, actual)
-                markSuccess()
-            } catch (cancelled: CancellationException) {
-                _status.value = readStatus()
-                throw cancelled
-            } catch (error: Exception) {
-                updateFailure(error)
+            requireSettled()
+            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            context.contentResolver.takePersistableUriPermission(uri, flags)
+            val label = android.provider.DocumentsContract.getTreeDocumentId(uri).substringAfter(':')
+            vault.switchTo(context.filesFor(uri.toString())) {
+                check(prefs.edit().clear().putString("location", uri.toString()).putString("label", label).commit())
             }
+            _status.value = readStatus()
+            _location.value = label
+            WorkManager.getInstance(context).cancelUniqueWork(PERIODIC)
+        }
+    }
+
+    suspend fun connect(token: String, folder: DriveFolder) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val drive = DriveApi(token, folderId = folder.id)
+            val actual = drive.account()
+            val location = "drive:${actual.id}:${folder.id}"
+            if (prefs.getString("location", null) != location) requireSettled()
+            val next = context.filesFor(location)
+            val candidate = VaultRepository(next)
+            RevisionSync(LocalRevisions(candidate)).synchronize(drive, actual, actual)
+            val label = "Google Drive / ${folder.name}"
+            vault.switchTo(next) {
+                check(prefs.edit().clear().putString("location", location).putString("label", label)
+                    .putString("folder_id", folder.id).putString("account_id", actual.id)
+                    .putString("account_email", actual.email).putBoolean("enabled", true).commit())
+            }
+            _status.value = readStatus()
+            _location.value = label
+            markSuccess()
+            schedulePeriodic()
         }
     }
 
@@ -149,7 +172,7 @@ internal class SyncController(
     }
 
     private suspend fun syncWithToken(token: String, bound: DriveAccount) {
-        val drive = DriveApi(token)
+        val drive = DriveApi(token, folderId = checkNotNull(prefs.getString("folder_id", null)))
         engine.synchronize(drive, bound, drive.account())
     }
 
@@ -161,7 +184,7 @@ internal class SyncController(
 
     private fun markSuccess() {
         val now = Instant.now()
-        check(prefs.edit().putLong("last_sync", now.toEpochMilli()).commit())
+        check(prefs.edit().putBoolean("pending", false).putLong("last_sync", now.toEpochMilli()).commit())
         _status.value = status.value.copy(phase = SyncPhase.READY, lastSync = now)
     }
 

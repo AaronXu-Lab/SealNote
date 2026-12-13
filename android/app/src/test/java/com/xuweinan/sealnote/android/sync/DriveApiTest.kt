@@ -22,7 +22,7 @@ class DriveApiTest {
             server.enqueue(response("""{"user":{"permissionId":"stable-user","emailAddress":"abc@example.com"}}"""))
             server.enqueue(response("""{"nextPageToken":"page 2","files":[{"id":"A","name":"$first.md"}]}"""))
             server.enqueue(response("""{"files":[{"id":"B","name":"$second.md"}]}"""))
-            val drive = DriveApi("test-access-token", server.url("/"))
+            val drive = DriveApi("test-access-token", server.url("/"), folderId = "folder-1")
             assertEquals(DriveAccount("stable-user", "abc@example.com"), drive.account())
             assertEquals(listOf(RemoteRevision("A", first), RemoteRevision("B", second)), drive.list())
 
@@ -30,14 +30,14 @@ class DriveApiTest {
             val page = server.takeRequest()
             assertEquals("Bearer test-access-token", page.getHeader("Authorization"))
             assertEquals("/drive/v3/files", page.requestUrl!!.encodedPath)
-            assertEquals("appDataFolder", page.requestUrl!!.queryParameter("spaces"))
-            assertTrue(page.requestUrl!!.queryParameter("q")!!.contains("android-v1"))
+            assertEquals("drive", page.requestUrl!!.queryParameter("spaces"))
+            assertTrue(page.requestUrl!!.queryParameter("q")!!.contains("'folder-1' in parents"))
             assertEquals("page 2", server.takeRequest().requestUrl!!.queryParameter("pageToken"))
         }
     }
 
     @Test
-    fun generatesAppDataIdAndUploadsEncryptedMarkdownAsMultipart() = runBlocking {
+    fun generatesDriveIdAndUploadsEncryptedMarkdownAsMultipart() = runBlocking {
         MockWebServer().use { server ->
             val key = ByteArray(32) { 3 }
             val now = Instant.EPOCH
@@ -46,7 +46,7 @@ class DriveApiTest {
             server.enqueue(response("""{"ids":["drive-1"]}"""))
             server.enqueue(response("""{"id":"drive-1"}"""))
             server.enqueue(response(revision.render()))
-            val drive = DriveApi("test-token", server.url("/"))
+            val drive = DriveApi("test-token", server.url("/"), folderId = "folder-1")
 
             val id = drive.generateId()
             drive.create(id, revision)
@@ -54,14 +54,14 @@ class DriveApiTest {
 
             val generate = server.takeRequest()
             assertEquals("/drive/v3/files/generateIds", generate.requestUrl!!.encodedPath)
-            assertEquals("appDataFolder", generate.requestUrl!!.queryParameter("space"))
+            assertEquals("drive", generate.requestUrl!!.queryParameter("space"))
             val upload = server.takeRequest()
             assertEquals("POST", upload.method)
             assertEquals("/upload/drive/v3/files", upload.requestUrl!!.encodedPath)
             assertEquals("multipart", upload.requestUrl!!.queryParameter("uploadType"))
             assertTrue(upload.getHeader("Content-Type")!!.startsWith("multipart/related;"))
             val body = upload.body.readUtf8()
-            assertTrue(body.contains(""""parents":["appDataFolder"]"""))
+            assertTrue(body.contains(""""parents":["folder-1"]"""))
             assertTrue(body.contains(""""id":"drive-1""""))
             assertTrue(body.contains(revision.render()))
             assertFalse(body.contains("This text must never leave the device."))
@@ -74,7 +74,7 @@ class DriveApiTest {
         MockWebServer().use { server ->
             server.enqueue(response("""{"error":{"errors":[{"reason":"rateLimitExceeded"}]}}""", 403))
             server.enqueue(response("""{"error":{"errors":[{"reason":"accessNotConfigured"}]}}""", 403))
-            val drive = DriveApi("test-token", server.url("/"))
+            val drive = DriveApi("test-token", server.url("/"), folderId = "folder-1")
             val throttle = runCatching { drive.list() }.exceptionOrNull() as DriveException
             val denied = runCatching { drive.list() }.exceptionOrNull() as DriveException
             assertTrue(throttle.retryable)

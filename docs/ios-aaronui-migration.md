@@ -1,6 +1,6 @@
 # iOS / iPadOS AaronUI 组件替换清单
 
-开发阶段与 macOS 共用本地 `../AaronUI-SwiftUI` 依赖；[来源切换说明](aaronui-dependency.md)。本清单范围为 Seal Note iOS / iPadOS，最低系统版本为 iOS 26。
+iOS 和 macOS 共用 GitHub 上的 AaronUI，精确锁定 1.5.0。见[依赖说明](aaronui-dependency.md)。本清单覆盖 iOS / iPadOS 26 及以上版本。
 
 ## 0.3.0 升级检查（2026-10-07）
 

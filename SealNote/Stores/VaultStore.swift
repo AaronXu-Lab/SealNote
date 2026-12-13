@@ -106,25 +106,16 @@ final class VaultStore: ObservableObject {
     }
 
     #if os(iOS)
-    /// True when the vault is pinned to iCloud but iCloud is unavailable this launch,
-    /// so we're temporarily using local storage instead (P0-3).
-    @Published private(set) var storageRootMismatch: Bool = false
-    /// True when the vault is on iCloud but a local fallback vault still holds notes
-    /// written while iCloud was signed out (P0-3).
-    @Published private(set) var strandedLocalDataDetected: Bool = false
     @Published private(set) var cloudNoteDownloadStates: [String: CloudNoteDownloadState] = [:]
     #endif
 
-    let googleDriveAccountID: String?
-    private let storage: VaultStorage
+    private(set) var googleDriveAccountID: String?
+    private var storage: VaultStorage
     private let cryptoService = CryptoService.shared
     private let keyStore: KeyStore
     private let keyManager = VaultKeyManager.shared
     private let settings: SettingsStore
     private let identityStore: VaultIdentityStore
-    /// True when `storage` was picked by `resolveStorage` (real app) rather than
-    /// injected by a test — gates the pin/mismatch/stranded bookkeeping.
-    private let usesResolvedStorage: Bool
     /// Serial off-main lane for all disk mutations, so concurrent saves neither
     /// interleave on disk nor block the main actor (P0/P1-2).
     private let fileIO = VaultFileIO()
@@ -193,19 +184,17 @@ final class VaultStore: ObservableObject {
         let resolvedSettings = settings ?? .shared
         if let storage {
             self.storage = storage
-            self.googleDriveAccountID = nil
-            self.usesResolvedStorage = false
-        } else if let accountID = GoogleDriveSyncStore.shared.selectedAccountID {
-            self.storage = GoogleDriveSyncStore.shared.storage(for: accountID)
-            self.googleDriveAccountID = accountID
-            self.usesResolvedStorage = true
+        } else if let location = StorageLocation.load() {
+            GoogleDriveSyncStore.shared.activate(location)
+            switch location {
+            case .drive(let account, _, _):
+                googleDriveAccountID = account
+                self.storage = GoogleDriveSyncStore.shared.storage(for: location)
+            case .folder:
+                self.storage = (try? location.openFolder()) ?? FolderStorage(containerURL: nil)
+            }
         } else {
-            self.googleDriveAccountID = nil
-            self.storage = Self.resolveStorage(
-                pinned: resolvedSettings.pinnedStorageRoot,
-                iCloudAvailable: ICloudVaultStorage.shared.isAvailable
-            ).storage
-            self.usesResolvedStorage = true
+            self.storage = FolderStorage(containerURL: nil)
         }
         self.settings = resolvedSettings
         self.keyStore = keyStore
@@ -315,7 +304,50 @@ final class VaultStore: ObservableObject {
 
     var storageContainerURL: URL? { storage.containerURL }
 
-    var isUsingICloudStorage: Bool { storage is ICloudVaultStorage }
+    var needsLocation: Bool { storage.containerURL == nil }
+    var isSystemFolder: Bool { storage is FolderStorage && googleDriveAccountID == nil && !needsLocation }
+    @Published private(set) var pendingLocation: StorageLocation?
+
+    func selectLocation(_ location: StorageLocation) async throws {
+        guard !initializationInProgress else { throw VaultError.notReady }
+        let next: FolderStorage
+        let account: String?
+        switch location {
+        case .folder:
+            next = try location.openFolder()
+            account = nil
+        case .drive(let id, _, _):
+            next = GoogleDriveSyncStore.shared.storage(for: location)
+            account = id
+        }
+        // Never rebind live editor sessions to a different directory.
+        if state == .ready {
+            if let googleDriveAccountID, let root = storage.containerURL {
+                try await GoogleDriveSyncStore.shared.flushBeforeSwitch(accountID: googleDriveAccountID, root: root, fileIO: fileIO)
+            }
+            try location.save()
+            pendingLocation = location
+            return
+        }
+        GoogleDriveSyncStore.shared.activate(location)
+        storage = next
+        googleDriveAccountID = account
+        vaultId = nil
+        state = .loading
+        await initialize()
+        guard state == .ready else {
+            if case .error(let message) = state { throw NSError(domain: "SealNote.Storage", code: 1, userInfo: [NSLocalizedDescriptionKey: message]) }
+            throw VaultError.notReady
+        }
+        try location.save()
+        #if os(macOS)
+        if state == .ready {
+            CLIServiceCoordinator.shared.vaultDidBecomeReady()
+            VaultExternalChangeMonitor.shared.start()
+            MacMenuBarController.shared.resumeAfterSelection()
+        }
+        #endif
+    }
 
     func syncGoogleDriveNow() async {
         guard state == .ready, let googleDriveAccountID, let root = storage.containerURL else { return }
@@ -380,6 +412,13 @@ final class VaultStore: ObservableObject {
 
     func displayTitle(for note: Note, emptyTitle: String = NoteTitleFormatter.emptyTitle) -> String {
         if let entry = noteIndex.entry(for: note.id) {
+            #if os(macOS)
+            if Self.hasEncryptedIDFileName(entry) {
+                let file = Self.urlForEntry(entry, storage: storage).flatMap { try? storage.loadMarkdownFile(at: $0) }
+                return Self.stableExistingTitle(for: entry, mdFile: file)
+                    ?? NoteTitleFormatter.displayTitle(from: note.body, emptyTitle: emptyTitle)
+            }
+            #endif
             let fileTitle = NoteTitleFormatter.displayTitle(fromFileName: entry.fileName, emptyTitle: "")
             if !fileTitle.isEmpty {
                 return fileTitle
@@ -550,7 +589,7 @@ final class VaultStore: ObservableObject {
     }
 
     func resumeAutomaticCloudDownloads() {
-        guard isUsingICloudStorage else { return }
+        guard isSystemFolder else { return }
         automaticCloudDownloadsEnabled = true
         let orderedIDs = plainNotes
             .filter { cloudOnlyPlainNoteIDs.contains($0.id) }
@@ -696,6 +735,10 @@ final class VaultStore: ObservableObject {
 
     func initialize() async {
         guard !initializationInProgress else { return }
+        guard !needsLocation else {
+            state = .error(message: StorageError.locationUnavailable.localizedDescription)
+            return
+        }
         initializationInProgress = true
         defer { initializationInProgress = false }
         #if os(iOS)
@@ -713,25 +756,12 @@ final class VaultStore: ObservableObject {
             vaultId = identityStore.resolveVaultId(
                 containerURL: storage.containerURL,
                 index: noteIndex,
-                useLegacyIdentity: googleDriveAccountID == nil,
+                useLegacyIdentity: !(storage is FolderStorage),
                 validate: { [weak self] candidate in
                     self?.canDecryptExistingEncryptedNote(withCandidate: candidate) ?? false
                 }
             )
             needsKeyExport = settings.needsKeyExportPending
-            #if os(iOS)
-            if usesResolvedStorage && googleDriveAccountID == nil {
-                let resolution = Self.resolveStorage(
-                    pinned: settings.pinnedStorageRoot,
-                    iCloudAvailable: ICloudVaultStorage.shared.isAvailable
-                )
-                settings.pinnedStorageRoot = resolution.pin
-                storageRootMismatch = resolution.mismatch
-                if isUsingICloudStorage, let localContainer = LocalFallbackStorage.shared.containerURL {
-                    strandedLocalDataDetected = Self.hasVaultData(at: localContainer)
-                }
-            }
-            #endif
             reportMissingIndexedFiles(prepared.removedMissingFiles)
 
             let loadedPendingDownloadKeys = await loadAllNotes()
@@ -739,12 +769,7 @@ final class VaultStore: ObservableObject {
             if case .error = state {
                 return
             }
-            if pendingDownloadCount == 0 {
-                handlePendingDownloads(0)
-                if googleDriveAccountID == nil { seedDefaultNotesIfNeeded() }
-            } else {
-                handlePendingDownloads(pendingDownloadCount)
-            }
+            handlePendingDownloads(pendingDownloadCount)
             state = .ready
             if googleDriveAccountID != nil, let root = storage.containerURL {
                 GoogleDriveSyncStore.shared.observeChanges(in: root, vault: self)
@@ -793,7 +818,7 @@ final class VaultStore: ObservableObject {
         var pendingDownloadKeys = Set<String>()
         var survivingEntries: [NoteIndexEntry] = []
         var changed = false
-        let preservesTemporarilyMissingFiles = storage is ICloudVaultStorage
+        let preservesTemporarilyMissingFiles = storage is FolderStorage
         var seenFileKeys = Set<String>()
         var seenNoteIds = Set<String>()
 
@@ -824,20 +849,6 @@ final class VaultStore: ObservableObject {
                 changed = true
                 continue
             }
-
-            #if os(iOS)
-            // The index is the source of truth for iCloud placeholders. Do not
-            // open every note merely to validate it: opening requests a
-            // download and defeats on-demand storage.
-            if storage is ICloudVaultStorage {
-                guard seenNoteIds.insert(entry.noteId).inserted else {
-                    changed = true
-                    continue
-                }
-                survivingEntries.append(entry)
-                continue
-            }
-            #endif
 
             do {
                 let mdFile = try storage.loadMarkdownFile(at: url)
@@ -1006,7 +1017,7 @@ final class VaultStore: ObservableObject {
 
     private func handlePendingDownloads(_ count: Int) {
         #if os(iOS)
-        if isUsingICloudStorage {
+        if isSystemFolder {
             // Keep index-backed placeholders visible immediately, then hydrate
             // every ordinary note body in a bounded background queue.
             pendingDownloadCount = max(count, cloudOnlyPlainNoteIDs.count)
@@ -1034,7 +1045,7 @@ final class VaultStore: ObservableObject {
     }
 
     private func schedulePendingDownloadRetry() {
-        guard isUsingICloudStorage else { return }
+        guard isSystemFolder else { return }
         guard pendingDownloadRetryTask == nil else { return }
         pendingDownloadRetryTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 4_000_000_000)
@@ -1096,7 +1107,7 @@ final class VaultStore: ObservableObject {
                 "trash": trashNotes.count,
                 "pending_downloads": snapshot.pendingDownloadKeys.count,
                 "index_entries": noteIndex.entries.count,
-                "storage": isUsingICloudStorage ? "icloud" : "local",
+                "storage": isSystemFolder ? "folder" : "drive",
                 "container": storage.containerURL?.path
             ])
             return snapshot.pendingDownloadKeys
@@ -1123,43 +1134,12 @@ final class VaultStore: ObservableObject {
         let updatedIndex = index
         var pendingDownloadKeys = Set<String>()
         #if os(iOS)
-        var cloudOnlyPlainNoteIDs = Set<String>()
+        let cloudOnlyPlainNoteIDs = Set<String>()
         #endif
 
         for entry in index.entries {
             guard let url = urlForEntry(entry, storage: storage) else { continue }
             let currentFileKey = fileKey(fileName: entry.fileName, location: entry.location)
-
-            #if os(iOS)
-            if let iCloudStorage = storage as? ICloudVaultStorage,
-               (!FileManager.default.fileExists(atPath: url.path) || !iCloudStorage.isItemDownloaded(at: url)) {
-                guard let dates = cloudPlaceholderDates(for: url) else { continue }
-                if entry.location == .notes, entry.mode == .plain {
-                    plainNotes.append(Note(
-                        id: entry.noteId,
-                        body: "",
-                        createdAt: dates.createdAt,
-                        updatedAt: dates.updatedAt,
-                        isEncrypted: false
-                    ))
-                    cloudOnlyPlainNoteIDs.insert(entry.noteId)
-                    pendingDownloadKeys.insert(currentFileKey)
-                } else if entry.location == .notes {
-                    lockedEncryptedNotes.append(EncryptedNoteInfo(
-                        id: entry.noteId,
-                        url: url,
-                        title: NoteTitleFormatter.displayTitle(fromFileName: entry.fileName, emptyTitle: "加密笔记"),
-                        ciphertextPreview: "",
-                        fileSize: 0,
-                        createdAt: dates.createdAt,
-                        updatedAt: dates.updatedAt
-                    ))
-                }
-                continue
-            }
-            #endif
-
-            guard FileManager.default.fileExists(atPath: url.path) else { continue }
 
             if entry.location == .trash {
                 if let trashNote = loadTrashNote(entry: entry, url: url, key: currentKey, storage: storage) {
@@ -1295,7 +1275,7 @@ final class VaultStore: ObservableObject {
             return
         }
         guard let destinationDirectory = destination.attachmentDirectoryURL(for: destinationNoteId, location: .notes) else {
-            throw StorageError.iCloudUnavailable
+            throw StorageError.locationUnavailable
         }
 
         let fm = FileManager.default
@@ -1391,130 +1371,6 @@ final class VaultStore: ObservableObject {
         try data.write(to: manifestURL, options: .atomic)
     }
 
-    // MARK: - Storage-root pinning (P0-3)
-
-    /// Decide which storage root to use, honoring the user's pin so the vault never
-    /// silently forks between iCloud and local. Pure given `iCloudAvailable`.
-    /// - Returns: the storage to use, the pin to persist, and whether we fell back to
-    ///   local against an iCloud pin (a mismatch the UI should surface).
-    nonisolated static func resolveStorage(pinned: String?, iCloudAvailable: Bool)
-        -> (storage: VaultStorage, pin: String, mismatch: Bool) {
-        switch pinned {
-        case "local":
-            // User pinned local; iCloud reappearing must not auto-switch.
-            return (LocalFallbackStorage.shared, "local", false)
-        case "icloud":
-            if iCloudAvailable {
-                return (ICloudVaultStorage.shared, "icloud", false)
-            }
-            // Pinned to iCloud but unavailable this launch: read/write local as a
-            // temporary fallback WITHOUT changing the pin, and flag the mismatch.
-            return (LocalFallbackStorage.shared, "icloud", true)
-        default:
-            // No pin yet: pick and pin.
-            return iCloudAvailable
-                ? (ICloudVaultStorage.shared, "icloud", false)
-                : (LocalFallbackStorage.shared, "local", false)
-        }
-    }
-
-    /// Whether a vault root already holds note data — used to detect notes stranded in
-    /// a local fallback vault while the app is otherwise on iCloud.
-    nonisolated static func hasVaultData(at rootURL: URL) -> Bool {
-        let fm = FileManager.default
-        if fm.fileExists(atPath: rootURL.appendingPathComponent("notes.json").path) { return true }
-        if let rootFiles = try? fm.contentsOfDirectory(atPath: rootURL.path),
-           rootFiles.contains(where: { $0.hasSuffix(".md") }) {
-            return true
-        }
-        let trash = rootURL.appendingPathComponent("trash")
-        if let trashFiles = try? fm.contentsOfDirectory(atPath: trash.path),
-           trashFiles.contains(where: { $0.hasSuffix(".md") }) {
-            return true
-        }
-        return false
-    }
-
-    /// Move notes from `source` into `dest`, copy-verify-then-delete. A note whose id
-    /// already exists in `dest` is imported as a fresh note titled "…（本机副本）"; a
-    /// unique note keeps its id. Local originals are removed only after a verified
-    /// read-back. Operates on two `VaultStorage` instances so it is directly testable.
-    nonisolated static func mergeVaultData(from source: VaultStorage, into dest: VaultStorage) throws -> (merged: Int, conflicted: Int) {
-        guard dest.containerURL != nil else { throw StorageError.iCloudUnavailable }
-        var destIndex = (try? dest.loadIndex()) ?? NoteIndex()
-        var sourceIndex = (try? source.loadIndex()) ?? NoteIndex()
-        var merged = 0
-        var conflicted = 0
-
-        for entry in sourceIndex.entries where entry.location == .notes {
-            guard let srcURL = urlForEntry(entry, storage: source),
-                  let mdFile = try? source.loadMarkdownFile(at: srcURL) else { continue }
-
-            let collision = destIndex.entry(for: entry.noteId) != nil
-            let destNoteId = collision ? UUID().uuidString : entry.noteId
-            let destFileName = collision ? "\(destNoteId).md" : entry.fileName
-            let destTitle: String?
-            if collision {
-                let base = mdFile.title ?? NoteTitleFormatter.displayTitle(fromFileName: entry.fileName, emptyTitle: "")
-                destTitle = base.isEmpty ? "（本机副本）" : "\(base)（本机副本）"
-            } else {
-                destTitle = mdFile.title
-            }
-            guard let destURL = urlForFileName(destFileName, storage: dest) else { continue }
-
-            let destFile = MarkdownNoteFile(
-                noteId: destNoteId,
-                createdAt: mdFile.createdAt,
-                updatedAt: mdFile.updatedAt,
-                title: destTitle,
-                body: mdFile.body
-            )
-            do {
-                try dest.saveMarkdownFile(destFile, at: destURL)
-                let readBack = try dest.loadMarkdownFile(at: destURL)
-                guard readBack.body == mdFile.body else { continue }   // verify before delete
-                try cloneAttachmentDirectory(
-                    fromNoteId: entry.noteId,
-                    toNoteId: destNoteId,
-                    source: source,
-                    destination: dest
-                )
-            } catch {
-                continue
-            }
-            destIndex.upsert(NoteIndexEntry(noteId: destNoteId, fileName: destFileName, mode: entry.mode, location: .notes))
-            try? source.permanentlyDeleteFile(at: srcURL)
-            try? source.permanentlyDeleteAttachmentDirectory(for: entry.noteId, location: .notes)
-            sourceIndex.removeEntry(for: entry.noteId)
-
-            if collision { conflicted += 1 } else { merged += 1 }
-        }
-        try? dest.saveIndex(destIndex)
-        try? source.saveIndex(sourceIndex)
-        return (merged, conflicted)
-    }
-
-    #if os(iOS)
-    /// User-initiated: merge notes that were stranded in the local fallback vault
-    /// (written while iCloud was signed out) into the active iCloud vault.
-    @discardableResult
-    func mergeLocalDataIntoICloud() async throws -> (merged: Int, conflicted: Int) {
-        guard let iCloud = storage as? ICloudVaultStorage else { throw StorageError.iCloudUnavailable }
-        let result = try await Task.detached(priority: .userInitiated) {
-            try Self.mergeVaultData(from: LocalFallbackStorage.shared, into: iCloud)
-        }.value
-        strandedLocalDataDetected = false
-        await reloadAllNotes()
-        return result
-    }
-
-    /// Dismiss the stranded-data prompt for this launch. The data is re-detected on the
-    /// next launch while it still exists, so the user is reminded until they merge.
-    func dismissStrandedDataPrompt() {
-        strandedLocalDataDetected = false
-    }
-    #endif
-
     nonisolated private static func uniqueFileName(
         for body: String,
         location: NoteFileLocation = .notes,
@@ -1560,12 +1416,24 @@ final class VaultStore: ObservableObject {
         }
     }
 
-    nonisolated private static func title(for entry: NoteIndexEntry, mdFile: MarkdownNoteFile) -> String {
+    #if os(macOS)
+    // ID-based filenames identify the file, not the title chosen by the user.
+    nonisolated private static func hasEncryptedIDFileName(_ entry: NoteIndexEntry) -> Bool {
+        entry.mode == .encrypted && entry.fileName.caseInsensitiveCompare("\(entry.noteId).md") == .orderedSame
+    }
+    #endif
+
+    nonisolated private static func title(for entry: NoteIndexEntry, mdFile: MarkdownNoteFile?) -> String {
+        #if os(macOS)
+        if hasEncryptedIDFileName(entry) {
+            return stableExistingTitle(for: entry, mdFile: mdFile) ?? "加密笔记"
+        }
+        #endif
         if entry.location == .notes {
             return NoteTitleFormatter.displayTitle(fromFileName: entry.fileName, emptyTitle: "加密笔记")
         }
 
-        if let title = mdFile.title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
+        if let title = mdFile?.title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
             return title
         }
         return NoteTitleFormatter.displayTitle(fromFileName: entry.fileName, emptyTitle: "加密笔记")
@@ -1578,6 +1446,14 @@ final class VaultStore: ObservableObject {
     }
 
     nonisolated private static func stableExistingTitle(for entry: NoteIndexEntry, mdFile: MarkdownNoteFile?) -> String? {
+        #if os(macOS)
+        if hasEncryptedIDFileName(entry) {
+            guard let title = mdFile?.title?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !title.isEmpty, title != NoteTitleFormatter.emptyTitle,
+                  title.caseInsensitiveCompare(entry.noteId) != .orderedSame else { return nil }
+            return title
+        }
+        #endif
         if let title = mdFile?.title?.trimmingCharacters(in: .whitespacesAndNewlines),
            !title.isEmpty,
            title != NoteTitleFormatter.emptyTitle {
@@ -1631,52 +1507,6 @@ final class VaultStore: ObservableObject {
             ciphertextPreview: preview,
             fileSize: size
         )
-    }
-
-    private func seedDefaultNotesIfNeeded() {
-        guard !settings.hasSeededDefaultNotes else { return }
-        guard plainNotes.isEmpty && decryptedNotes.isEmpty && lockedEncryptedNotes.isEmpty else {
-            settings.hasSeededDefaultNotes = true
-            return
-        }
-
-        let now = Date()
-        let defaults: [(String, Date)] = [
-            ("欢迎使用Seal Note。\n\n你可以像写卡片一样记录想法，也可以在需要时创建加密笔记。\n\n#欢迎", now),
-            ("标签写法示例：\n\n在正文中输入 #灵感 或 #日记 ，它们会出现在侧边栏的标签区域。\n\n#使用说明 #标签", now.addingTimeInterval(-1)),
-            ("加密笔记适合保存更私密的内容。\n\n首次创建笔记时，你可以选择创建密钥。创建密钥后，新建笔记时可以打开\"加密笔记\"开关。\n\n#加密", now.addingTimeInterval(-2))
-        ]
-
-        for (body, date) in defaults {
-            let noteId = UUID().uuidString
-            let mdFile = MarkdownNoteFile(
-                noteId: noteId,
-                createdAt: date,
-                updatedAt: date,
-                title: Self.title(for: body),
-                body: body
-            )
-            let fileName = Self.uniqueFileName(for: body, storage: storage)
-            if let url = Self.urlForFileName(fileName, storage: storage) {
-                try? storage.saveMarkdownFile(mdFile, at: url)
-                noteIndex.upsert(NoteIndexEntry(
-                    noteId: noteId,
-                    fileName: fileName,
-                    mode: .plain,
-                    location: .notes
-                ))
-                plainNotes.append(Note(
-                    id: noteId,
-                    body: body,
-                    createdAt: date,
-                    updatedAt: date,
-                    isEncrypted: false
-                ))
-            }
-        }
-        try? storage.saveIndex(noteIndex)
-        plainNotes.sort { $0.updatedAt > $1.updatedAt }
-        settings.hasSeededDefaultNotes = true
     }
 
     private func currentEncryptionKey() throws -> CryptoKit.SymmetricKey {
@@ -2052,7 +1882,7 @@ final class VaultStore: ObservableObject {
                 )
             }
             guard let url = Self.urlForEntry(entry, storage: storage) else {
-                throw StorageError.iCloudUnavailable
+                throw StorageError.locationUnavailable
             }
             let mdFile: MarkdownNoteFile
             do {
@@ -2095,7 +1925,7 @@ final class VaultStore: ObservableObject {
             currentFileName: entry.fileName
         )
         guard let targetURL = Self.urlForFileName(newFileName, location: entry.location, storage: storage) else {
-            throw StorageError.iCloudUnavailable
+            throw StorageError.locationUnavailable
         }
 
         let plainFile = MarkdownNoteFile(
@@ -2538,8 +2368,8 @@ final class VaultStore: ObservableObject {
 
     @discardableResult
     func createNote(body: String, isEncrypted: Bool, generatesTitle: Bool = true) async throws -> Note {
-        guard let vId = vaultId else { throw VaultError.notReady }
-        vaultId = vId
+        guard !needsLocation else { throw StorageError.locationUnavailable }
+        guard vaultId != nil else { throw VaultError.notReady }
 
         let noteId = UUID().uuidString
         let now = Date()
@@ -2562,7 +2392,7 @@ final class VaultStore: ObservableObject {
 
         let fileName = Self.uniqueFileName(for: generatesTitle ? body : "", storage: storage)
         guard let url = Self.urlForFileName(fileName, storage: storage) else {
-            throw StorageError.iCloudUnavailable
+            throw StorageError.locationUnavailable
         }
         try storage.saveMarkdownFile(mdFile, at: url)
 
@@ -2636,7 +2466,7 @@ final class VaultStore: ObservableObject {
             fileName: attachment.fileName,
             location: location
         ) else {
-            throw StorageError.iCloudUnavailable
+            throw StorageError.locationUnavailable
         }
         return try await fileIO.perform { [storage] in
             guard FileManager.default.fileExists(atPath: url.path) else {
@@ -2842,7 +2672,7 @@ final class VaultStore: ObservableObject {
         maxBytes: Int64
     ) throws -> AttachmentExecutionResult {
         guard let directory = storage.attachmentDirectoryURL(for: note.id, location: .notes) else {
-            throw StorageError.iCloudUnavailable
+            throw StorageError.locationUnavailable
         }
         let fm = FileManager.default
         let manifestURL = storage.attachmentManifestURL(for: note.id, location: .notes)
@@ -3092,7 +2922,7 @@ final class VaultStore: ObservableObject {
 
         guard let currentEntry = index.entry(for: note.id),
               let currentURL = urlForEntry(currentEntry, storage: storage) else {
-            throw StorageError.iCloudUnavailable
+            throw StorageError.locationUnavailable
         }
 
         func decryptedIfPossible(_ file: MarkdownNoteFile) -> String {
@@ -3108,7 +2938,7 @@ final class VaultStore: ObservableObject {
             ? uniqueFileName(for: body, storage: storage, currentFileName: currentEntry.fileName)
             : currentEntry.fileName
         guard let targetURL = urlForFileName(newFileName, storage: storage) else {
-            throw StorageError.iCloudUnavailable
+            throw StorageError.locationUnavailable
         }
 
         var conflictNote: Note?
@@ -3229,7 +3059,7 @@ final class VaultStore: ObservableObject {
         )
         guard let currentURL = Self.urlForEntry(entry, storage: storage),
               let targetURL = Self.urlForFileName(newFileName, storage: storage) else {
-            throw StorageError.iCloudUnavailable
+            throw StorageError.locationUnavailable
         }
 
         var mdFile = try storage.loadMarkdownFile(at: currentURL)
@@ -3266,7 +3096,7 @@ final class VaultStore: ObservableObject {
         }
         guard FileManager.default.fileExists(atPath: srcURL.path) else { return }
         guard let trashURL = storage.trashFileURL(for: note.id) else {
-            throw StorageError.iCloudUnavailable
+            throw StorageError.locationUnavailable
         }
 
         let mdFile = try storage.loadMarkdownFile(at: srcURL)
@@ -3360,7 +3190,7 @@ final class VaultStore: ObservableObject {
 
         let mdFile = try storage.loadMarkdownFile(at: info.url)
         guard let trashURL = storage.trashFileURL(for: info.id) else {
-            throw StorageError.iCloudUnavailable
+            throw StorageError.locationUnavailable
         }
 
         let trashFile = MarkdownNoteFile(
@@ -3397,7 +3227,7 @@ final class VaultStore: ObservableObject {
 
     func restoreTrashNote(_ trashNote: TrashNote) async throws {
         guard let srcURL = storage.trashFileURL(for: trashNote.id) else {
-            throw StorageError.iCloudUnavailable
+            throw StorageError.locationUnavailable
         }
         guard FileManager.default.fileExists(atPath: srcURL.path) else { return }
 
@@ -3405,7 +3235,7 @@ final class VaultStore: ObservableObject {
         let restoredBody = trashNote.body ?? trashNote.title
         let restoredFileName = Self.uniqueFileName(for: restoredBody, storage: storage)
         guard let dstURL = Self.urlForFileName(restoredFileName, storage: storage) else {
-            throw StorageError.iCloudUnavailable
+            throw StorageError.locationUnavailable
         }
         let restoredFile = MarkdownNoteFile(
             noteId: mdFile.noteId,

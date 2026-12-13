@@ -64,7 +64,13 @@
     <string name="file_exported">文件已导出。</string>
     <string name="export_failed">无法写入文件，请尝试其他位置。</string>
     <string name="drive_section">Google Drive</string>
-    <string name="drive_explanation">同步使用 Google Drive 的应用专属目录。笔记正文保持加密，密钥留在本机。</string>
+    <string name="choose_location">选择存储位置</string>
+    <string name="choose_folder">选择文件夹</string>
+    <string name="folder_name">新文件夹名称</string>
+    <string name="create_folder">新建并打开</string>
+    <string name="folder_failed">请选择可读写的空文件夹或 Seal Note Android 笔记目录。</string>
+    <string name="drive_folder">选择 Google Drive 目录</string>
+    <string name="drive_explanation">打开独立的 Google Drive 目录。笔记正文保持加密，密钥留在本机。</string>
     <string name="connect">连接 Google Drive</string>
     <string name="reauthorize">重新授权</string>
     <string name="pause_sync">暂停同步</string>

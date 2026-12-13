@@ -34,6 +34,8 @@ import com.xuweinan.sealnote.android.sync.SyncStatus
 @Composable
 internal fun SettingsPane(
     status: SyncStatus,
+    location: String,
+    chooseFolder: () -> Unit,
     fingerprints: List<String>,
     busy: Boolean,
     back: () -> Unit,
@@ -50,6 +52,14 @@ internal fun SettingsPane(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            SettingsSection(stringResource(R.string.choose_location)) {
+                Text(location)
+                val settled = !busy && (status.account == null || status.phase == SyncPhase.READY)
+                OutlinedButton(onClick = chooseFolder, enabled = settled) { Text(stringResource(R.string.choose_folder)) }
+                if (status.enabled && status.phase == SyncPhase.READY) {
+                    TextButton(onClick = connect, enabled = settled) { Text(stringResource(R.string.drive_folder)) }
+                }
+            }
             SettingsSection(stringResource(R.string.drive_section)) {
                 SupportingText(stringResource(R.string.drive_explanation))
                 val account = status.account

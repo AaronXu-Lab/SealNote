@@ -64,7 +64,13 @@
     <string name="file_exported">File exported.</string>
     <string name="export_failed">Could not write the file. Try another location.</string>
     <string name="drive_section">Google Drive</string>
-    <string name="drive_explanation">Sync uses a private app folder in your Google Drive. Note bodies stay encrypted and keys stay on this device.</string>
+    <string name="choose_location">Choose storage location</string>
+    <string name="choose_folder">Choose folder</string>
+    <string name="folder_name">New folder name</string>
+    <string name="create_folder">Create and open</string>
+    <string name="folder_failed">Choose a writable, empty folder or a Seal Note Android folder.</string>
+    <string name="drive_folder">Choose Google Drive folder</string>
+    <string name="drive_explanation">Open a separate Google Drive folder. Notes stay encrypted. Keys remain on this device.</string>
     <string name="connect">Connect Google Drive</string>
     <string name="reauthorize">Authorize again</string>
     <string name="pause_sync">Pause sync</string>

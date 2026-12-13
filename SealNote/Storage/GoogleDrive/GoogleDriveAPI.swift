@@ -8,7 +8,7 @@ nonisolated enum GoogleDriveError: LocalizedError {
         switch self {
         case .configuration: return "此版本尚未配置 Google OAuth。"
         case .presentation: return "请打开设置窗口后再连接 Google Drive。"
-        case .authorization: return "请重新连接 Google Drive，并授予应用数据访问权限。"
+        case .authorization: return "请重新连接 Google Drive，并授予文件访问权限。"
         case .differentAccount: return "请使用当前笔记库关联的 Google 账号。"
         case .response(let status): return "Google Drive 请求失败（HTTP \(status)）。"
         case .invalidSnapshot: return "笔记库快照无效，已保留本机笔记。"
@@ -73,20 +73,22 @@ nonisolated struct GoogleDriveAPI: GoogleDriveTransport {
         return URLSession(configuration: config)
     }()
 
+    let directory: String
     let token: String
     private let session: URLSession
 
-    init(token: String, session: URLSession? = nil) {
+    init(token: String, directory: String, session: URLSession? = nil) {
+        self.directory = directory
         self.token = token
         self.session = session ?? Self.session
     }
 
     private struct Metadata: Encodable {
         let name: String
-        let parents = ["appDataFolder"]
+        let parents: [String]
     }
 
-    private struct DriveFile: Decodable {
+    struct DriveFile: Decodable, Identifiable, Sendable {
         let id: String
         let name: String
     }
@@ -98,13 +100,37 @@ nonisolated struct GoogleDriveAPI: GoogleDriveTransport {
     }
 
     func revisions() async throws -> [GoogleDriveRevision] {
-        var result: [GoogleDriveRevision] = []
+        guard !directory.isEmpty, directory.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }) else {
+            throw GoogleDriveError.missingHistory
+        }
+        return try await files(query: "'\(directory)' in parents and name contains '\(GoogleDriveRevision.namePrefix)'")
+            .map { try GoogleDriveRevision(fileID: $0.id, name: $0.name) }
+    }
+
+    func folders() async throws -> [DriveFile] {
+        try await files(query: "mimeType = 'application/vnd.google-apps.folder' and appProperties has { key='sealnote' and value='apple-v1' }")
+    }
+
+    func createFolder(named name: String) async throws -> DriveFile {
+        var create = URLRequest(url: URL(string: "https://www.googleapis.com/drive/v3/files?fields=id,name")!)
+        create.httpMethod = "POST"
+        create.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        create.httpBody = try JSONSerialization.data(withJSONObject: [
+            "name": name, "mimeType": "application/vnd.google-apps.folder",
+            "appProperties": ["sealnote": "apple-v1"]
+        ])
+        let (data, _) = try await request(create)
+        return try Foundation.JSONDecoder().decode(DriveFile.self, from: data)
+    }
+
+    private func files(query: String) async throws -> [DriveFile] {
+        var result: [DriveFile] = []
         var pageToken: String?
         repeat {
             var url = URLComponents(string: "https://www.googleapis.com/drive/v3/files")!
             url.queryItems = [
-                .init(name: "spaces", value: "appDataFolder"),
-                .init(name: "q", value: "name contains '\(GoogleDriveRevision.namePrefix)'"),
+                .init(name: "spaces", value: "drive"),
+                .init(name: "q", value: "trashed = false and " + query),
                 .init(name: "fields", value: "nextPageToken,incompleteSearch,files(id,name)"),
                 .init(name: "pageSize", value: "1000")
             ]
@@ -112,7 +138,7 @@ nonisolated struct GoogleDriveAPI: GoogleDriveTransport {
             let (data, _) = try await request(URLRequest(url: url.url!))
             let page = try Foundation.JSONDecoder().decode(FilePage.self, from: data)
             guard page.incompleteSearch != true else { throw GoogleDriveError.missingHistory }
-            result += try (page.files ?? []).map { try GoogleDriveRevision(fileID: $0.id, name: $0.name) }
+            result += page.files ?? []
             pageToken = page.nextPageToken
         } while pageToken != nil
         return result
@@ -136,7 +162,7 @@ nonisolated struct GoogleDriveAPI: GoogleDriveTransport {
         start.setValue("application/json", forHTTPHeaderField: "Content-Type")
         start.setValue("application/octet-stream", forHTTPHeaderField: "X-Upload-Content-Type")
         start.setValue(String(data.count), forHTTPHeaderField: "X-Upload-Content-Length")
-        start.httpBody = try Foundation.JSONEncoder().encode(Metadata(name: revision.name))
+        start.httpBody = try Foundation.JSONEncoder().encode(Metadata(name: revision.name, parents: [directory]))
         let (_, response) = try await request(start)
         guard let location = response.value(forHTTPHeaderField: "Location"),
               let uploadURL = URL(string: location),
@@ -161,7 +187,7 @@ nonisolated struct GoogleDriveAPI: GoogleDriveTransport {
             var create = URLRequest(url: endpoint)
             create.httpMethod = "POST"
             create.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            create.httpBody = try Foundation.JSONEncoder().encode(Metadata(name: marker.name))
+            create.httpBody = try Foundation.JSONEncoder().encode(Metadata(name: marker.name, parents: [directory]))
             _ = try await request(create)
         }
         var delete = URLRequest(url: endpoint.appendingPathComponent(revision.fileID))

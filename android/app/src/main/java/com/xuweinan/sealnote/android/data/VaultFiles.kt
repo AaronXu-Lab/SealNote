@@ -34,7 +34,7 @@ internal fun AtomicFile.replace(bytes: ByteArray) {
     }
 }
 
-internal class VaultFiles(root: File) {
+internal class VaultFiles(root: File, private val tree: DocumentTree? = null) {
     private val revisions = File(root, "revisions")
     private val keys = File(root, "keys")
     private val uploads = File(root, "uploads")
@@ -42,13 +42,14 @@ internal class VaultFiles(root: File) {
         KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
     }
 
-    fun readRevisions(): List<Revision> = filesIn(revisions, "md").map { file ->
+    fun readRevisions(): List<Revision> = tree?.read() ?: filesIn(revisions, "md").map { file ->
         val revision = Revision.parse(AtomicFile(file).readFully().toString(UTF_8))
         check(file.nameWithoutExtension == revision.id)
         revision
     }
 
     fun write(revision: Revision) {
+        if (tree != null) return tree.write(revision)
         val file = AtomicFile(File(revisions, revision.id + ".md"))
         file.replace(revision.render().toByteArray(UTF_8))
     }

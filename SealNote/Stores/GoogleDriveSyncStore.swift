@@ -11,10 +11,14 @@ import UIKit
 @MainActor
 final class GoogleDriveSyncStore: ObservableObject {
     static let shared = GoogleDriveSyncStore()
-    private static let accountKey = "SNGoogleDriveAccountID"
-    private static let scope = "https://www.googleapis.com/auth/drive.appdata"
 
-    @Published private(set) var selectedAccountID = UserDefaults.standard.string(forKey: accountKey)
+    private static let scope = "https://www.googleapis.com/auth/drive.file"
+
+    @Published private(set) var folders: [GoogleDriveAPI.DriveFile] = []
+    @Published private(set) var connectingAccount: String?
+    private(set) var activeDirectory = ""
+    private(set) var selectedAccountID: String?
+    @Published private(set) var activeName = ""
     @Published private(set) var status: String?
     @Published private(set) var isWorking = false
 
@@ -35,13 +39,14 @@ final class GoogleDriveSyncStore: ObservableObject {
 
     // The selected account is fixed for the life of VaultStore. Existing editor
     // sessions and CLI requests therefore keep their original file URLs.
-    func storage(for accountID: String) -> LocalFallbackStorage {
-        let accountDirectory = GoogleDriveSnapshot.sha256(Data(accountID.utf8))
+    func storage(for location: StorageLocation) -> FolderStorage {
+        guard case .drive(let accountID, let directory, _) = location else { preconditionFailure() }
+        let accountDirectory = GoogleDriveSnapshot.sha256(Data("\(accountID):\(directory)".utf8))
         let root = URL.applicationSupportDirectory
             .appendingPathComponent("SealNote/GoogleDrive", isDirectory: true)
             .appendingPathComponent(accountDirectory, isDirectory: true)
             .appendingPathComponent("Vault", isDirectory: true)
-        return LocalFallbackStorage(containerURL: root)
+        return FolderStorage(containerURL: root, cache: true)
     }
 
     func connect(vault: VaultStore) async {
@@ -77,11 +82,9 @@ final class GoogleDriveSyncStore: ObservableObject {
             }
             // Check API activation and scope before changing the selected vault.
             let api = try await authorizedAPI(for: accountID)
-            _ = try await GoogleDriveVaultSync.history(from: api.revisions())
-            selectedAccountID = accountID
-            UserDefaults.standard.set(accountID, forKey: Self.accountKey)
+            folders = try await api.folders()
+            connectingAccount = accountID
             status = nil
-            needsSync = activeAccountID != nil
         } catch let error as NSError where error.domain == kGIDSignInErrorDomain
             && error.code == GIDSignInError.canceled.rawValue {
             // Closing Google's consent UI keeps the current selection.
@@ -90,24 +93,54 @@ final class GoogleDriveSyncStore: ObservableObject {
         }
     }
 
-    func usePreviousVault() {
-        guard !isWorking else { return }
-        // Finish this app session against the same cache, then use the previous
-        // provider on launch. The account and local edits can be recovered by
-        // reconnecting to the same account later.
-        selectedAccountID = nil
-        UserDefaults.standard.removeObject(forKey: Self.accountKey)
-        GIDSignIn.sharedInstance.signOut()
+    func activate(_ location: StorageLocation) {
+        guard case .drive(let account, let directory, let name) = location else {
+            selectedAccountID = nil
+            activeName = ""
+            activeDirectory = ""
+            return
+        }
+        activeDirectory = directory
+        selectedAccountID = account
+        activeName = name
+    }
+
+    func cancelSelection() {
+        connectingAccount = nil
+        folders = []
+    }
+
+    func choose(_ folder: GoogleDriveAPI.DriveFile?, name: String, vault: VaultStore) async {
+        guard let account = connectingAccount, !isWorking else { return }
+        isWorking = true
+        defer { isWorking = false; scheduleSyncIfNeeded(for: vault) }
+        do {
+            let api = try await authorizedAPI(for: account)
+            let chosen: GoogleDriveAPI.DriveFile
+            if let folder { chosen = folder }
+            else { chosen = try await api.createFolder(named: name) }
+            let candidate = try await authorizedAPI(for: account, directory: chosen.id)
+            _ = try await GoogleDriveVaultSync.history(from: candidate.revisions())
+            let location = StorageLocation.drive(account: account, directory: chosen.id, name: chosen.name)
+            cancelSelection()
+            status = nil
+            try await vault.selectLocation(location)
+        } catch { status = error.localizedDescription }
+    }
+
+    func flushBeforeSwitch(accountID: String, root: URL, fileIO: VaultFileIO) async throws {
         scheduledSync?.cancel()
         scheduledSync = nil
         needsSync = false
-        status = nil
+        try await synchronize(accountID: accountID, root: root, fileIO: fileIO, atLaunch: false)
+        guard !needsSync else { throw GoogleDriveError.conflict }
     }
 
     func prepare(accountID: String, root: URL, fileIO: VaultFileIO) async throws {
         do {
             try await synchronize(accountID: accountID, root: root, fileIO: fileIO, atLaunch: true)
         } catch {
+            needsSync = true
             // An established cache is usable offline. A failed first download
             // must never be mistaken for a new empty Google Drive vault.
             guard FileManager.default.fileExists(atPath: root.appendingPathComponent("notes.json").path),
@@ -126,6 +159,7 @@ final class GoogleDriveSyncStore: ObservableObject {
             .sink { [weak self, weak vault] _ in
                 Task { @MainActor in
                     guard let self, let vault else { return }
+                    self.status = "有更改等待上传。"
                     self.needsSync = true
                     self.scheduleSyncIfNeeded(for: vault)
                 }
@@ -137,6 +171,7 @@ final class GoogleDriveSyncStore: ObservableObject {
             .sink { [weak self, weak vault] _ in
                 Task { @MainActor in
                     guard let self, let vault else { return }
+                    self.status = "有更改等待上传。"
                     self.needsSync = true
                     self.scheduleSyncIfNeeded(for: vault)
                 }
@@ -184,7 +219,7 @@ final class GoogleDriveSyncStore: ObservableObject {
         }
     }
 
-    private func authorizedAPI(for accountID: String) async throws -> GoogleDriveAPI {
+    private func authorizedAPI(for accountID: String, directory: String? = nil) async throws -> GoogleDriveAPI {
         guard isConfigured else { throw GoogleDriveError.configuration }
         let signIn = GIDSignIn.sharedInstance
         let user: GIDGoogleUser
@@ -198,6 +233,6 @@ final class GoogleDriveSyncStore: ObservableObject {
         guard user.userID == accountID else { throw GoogleDriveError.differentAccount }
         guard user.grantedScopes?.contains(Self.scope) == true else { throw GoogleDriveError.authorization }
         let refreshed = try await user.refreshTokensIfNeeded()
-        return GoogleDriveAPI(token: refreshed.accessToken.tokenString)
+        return GoogleDriveAPI(token: refreshed.accessToken.tokenString, directory: directory ?? activeDirectory)
     }
 }

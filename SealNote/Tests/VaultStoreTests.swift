@@ -1442,98 +1442,15 @@ final class VaultStoreTests: XCTestCase {
         try? FileManager.default.removeItem(at: tmpDir)
     }
 
-    // MARK: - Phase 4: storage-root pinning (P0-3)
-
     @MainActor
-    func testResolveStorageTable() {
-        var r = VaultStore.resolveStorage(pinned: nil, iCloudAvailable: true)
-        XCTAssertTrue(r.storage is ICloudVaultStorage); XCTAssertEqual(r.pin, "icloud"); XCTAssertFalse(r.mismatch)
-
-        r = VaultStore.resolveStorage(pinned: nil, iCloudAvailable: false)
-        XCTAssertTrue(r.storage is LocalFallbackStorage); XCTAssertEqual(r.pin, "local"); XCTAssertFalse(r.mismatch)
-
-        r = VaultStore.resolveStorage(pinned: "icloud", iCloudAvailable: true)
-        XCTAssertTrue(r.storage is ICloudVaultStorage); XCTAssertEqual(r.pin, "icloud"); XCTAssertFalse(r.mismatch)
-
-        // Pinned to iCloud but unavailable: temporary local fallback, pin unchanged, mismatch flagged.
-        r = VaultStore.resolveStorage(pinned: "icloud", iCloudAvailable: false)
-        XCTAssertTrue(r.storage is LocalFallbackStorage); XCTAssertEqual(r.pin, "icloud"); XCTAssertTrue(r.mismatch)
-
-        // Pinned to local: iCloud reappearing does NOT auto-switch.
-        r = VaultStore.resolveStorage(pinned: "local", iCloudAvailable: true)
-        XCTAssertTrue(r.storage is LocalFallbackStorage); XCTAssertEqual(r.pin, "local"); XCTAssertFalse(r.mismatch)
-
-        r = VaultStore.resolveStorage(pinned: "local", iCloudAvailable: false)
-        XCTAssertTrue(r.storage is LocalFallbackStorage); XCTAssertEqual(r.pin, "local"); XCTAssertFalse(r.mismatch)
-    }
-
-    @MainActor
-    func testHasVaultDataDetectsNotesTrashAndIndex() throws {
-        let fm = FileManager.default
-        let empty = fm.temporaryDirectory.appendingPathComponent("hvd_empty_\(UUID().uuidString)")
-        try fm.createDirectory(at: empty, withIntermediateDirectories: true)
-        XCTAssertFalse(VaultStore.hasVaultData(at: empty))
-
-        let withMd = fm.temporaryDirectory.appendingPathComponent("hvd_md_\(UUID().uuidString)")
-        try fm.createDirectory(at: withMd, withIntermediateDirectories: true)
-        try Data("x".utf8).write(to: withMd.appendingPathComponent("note.md"))
-        XCTAssertTrue(VaultStore.hasVaultData(at: withMd))
-
-        let withIndex = fm.temporaryDirectory.appendingPathComponent("hvd_idx_\(UUID().uuidString)")
-        try fm.createDirectory(at: withIndex, withIntermediateDirectories: true)
-        try Data("{}".utf8).write(to: withIndex.appendingPathComponent("notes.json"))
-        XCTAssertTrue(VaultStore.hasVaultData(at: withIndex))
-
-        [empty, withMd, withIndex].forEach { try? fm.removeItem(at: $0) }
-    }
-
-    @MainActor
-    func testMergeVaultDataMergesUniqueAndRenamesCollisions() throws {
-        let fm = FileManager.default
-        let srcDir = fm.temporaryDirectory.appendingPathComponent("merge_src_\(UUID().uuidString)")
-        let dstDir = fm.temporaryDirectory.appendingPathComponent("merge_dst_\(UUID().uuidString)")
-        let source = try TemporaryStorage(baseURL: srcDir)
-        let dest = try TemporaryStorage(baseURL: dstDir)
-
-        // Source: a unique note + one that collides with an existing dest note.
-        try source.saveMarkdownFile(
-            MarkdownNoteFile(noteId: "u1", createdAt: Date(), updatedAt: Date(), title: "唯一", body: "unique body"),
-            at: srcDir.appendingPathComponent("u1.md"))
-        try source.saveMarkdownFile(
-            MarkdownNoteFile(noteId: "c1", createdAt: Date(), updatedAt: Date(), title: "冲突", body: "local version"),
-            at: srcDir.appendingPathComponent("c1.md"))
-        try source.saveIndex(NoteIndex(entries: [
-            NoteIndexEntry(noteId: "u1", fileName: "u1.md", mode: .plain, location: .notes),
-            NoteIndexEntry(noteId: "c1", fileName: "c1.md", mode: .plain, location: .notes)
-        ]))
-        try dest.saveMarkdownFile(
-            MarkdownNoteFile(noteId: "c1", createdAt: Date(), updatedAt: Date(), title: "云端", body: "cloud version"),
-            at: dstDir.appendingPathComponent("c1.md"))
-        try dest.saveIndex(NoteIndex(entries: [
-            NoteIndexEntry(noteId: "c1", fileName: "c1.md", mode: .plain, location: .notes)
-        ]))
-
-        let result = try VaultStore.mergeVaultData(from: source, into: dest)
-
-        XCTAssertEqual(result.merged, 1)
-        XCTAssertEqual(result.conflicted, 1)
-
-        let destIndex = try XCTUnwrap(dest.loadIndex())
-        XCTAssertEqual(destIndex.entries.count, 3)          // original c1 + merged u1 + renamed copy
-        XCTAssertNotNil(destIndex.entry(for: "u1"))
-        XCTAssertNotNil(destIndex.entry(for: "c1"))         // cloud original preserved
-        let copyEntry = try XCTUnwrap(destIndex.entries.first { $0.noteId != "u1" && $0.noteId != "c1" })
-        let copyFile = try dest.loadMarkdownFile(at: dstDir.appendingPathComponent(copyEntry.fileName))
-        XCTAssertTrue((copyFile.title ?? "").contains("本机副本"))
-        XCTAssertEqual(copyFile.body, "local version")
-
-        // Local originals removed only after verified read-back.
-        let sourceIndex = try XCTUnwrap(source.loadIndex())
-        XCTAssertTrue(sourceIndex.entries.isEmpty)
-        XCTAssertFalse(fm.fileExists(atPath: srcDir.appendingPathComponent("u1.md").path))
-        XCTAssertFalse(fm.fileExists(atPath: srcDir.appendingPathComponent("c1.md").path))
-
-        [srcDir, dstDir].forEach { try? fm.removeItem(at: $0) }
+    func testUnconfiguredStorageCannotCreateNotes() async throws {
+        let store = VaultStore(storage: FolderStorage(containerURL: nil))
+        await store.initialize()
+        XCTAssertTrue(store.needsLocation)
+        do {
+            _ = try await store.createNote(body: "blocked", isEncrypted: false)
+            XCTFail("Unconfigured vault accepted a write")
+        } catch StorageError.locationUnavailable {}
     }
 
     // MARK: - Phase 5: serialized writes + visible conflicts (P0/P1-2)

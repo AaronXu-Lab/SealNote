@@ -140,7 +140,6 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertTrue(store.hideContentOnBackground)
         XCTAssertFalse(store.lockSessionOnBackground)
         XCTAssertFalse(store.needsKeyExportPending)
-        XCTAssertNil(store.pinnedStorageRoot)
     }
 
     func testEditorPreferencesAndVaultStatePersist() {
@@ -149,16 +148,12 @@ final class SettingsStoreTests: XCTestCase {
         store.editorLineHeightMultiple = 1.8
         store.lockSessionOnBackground = true
         store.needsKeyExportPending = true
-        store.pinnedStorageRoot = "icloud"
 
         let reloaded = makeStore()
         XCTAssertEqual(reloaded.editorFontSize, 16)
         XCTAssertEqual(reloaded.editorLineHeightMultiple, 1.8, accuracy: 0.0001)
         XCTAssertTrue(reloaded.lockSessionOnBackground)
         XCTAssertTrue(reloaded.needsKeyExportPending)
-        XCTAssertEqual(reloaded.pinnedStorageRoot, "icloud")
-        reloaded.pinnedStorageRoot = nil
-        XCTAssertNil(makeStore().pinnedStorageRoot)
     }
 
     func testStoredValuesAreValidatedOnLoad() {

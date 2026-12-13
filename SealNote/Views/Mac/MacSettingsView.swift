@@ -143,19 +143,7 @@ struct MacSettingsView: View {
             }
 
             macPanel("存储") {
-                if vaultStore.googleDriveAccountID == nil {
-                    AUIItem(
-                        vaultStore.isUsingICloudStorage ? "iCloud 文件夹" : "本地文件夹",
-                        description: vaultStore.isUsingICloudStorage ? "笔记文件直接位于 iCloud Drive 公开文件夹中。" : "当前未使用 iCloud，已回退到本地存储。",
-                        leading: .icon(vaultStore.isUsingICloudStorage ? "icloud" : "folder")
-                    ) {
-                        AUIButton("打开存储文件夹", systemImage: "folder", iconOnly: true, variant: .ghost) {
-                            openStorageFolder()
-                        }
-                        .help("打开存储文件夹")
-                    }
-                }
-                GoogleDriveSettings()
+                StorageLocationSettings()
             }
 
             macPanel("主题") {
@@ -697,25 +685,6 @@ struct MacSettingsView: View {
         } else {
             Color.clear
                 .frame(width: 64, height: 64)
-        }
-    }
-
-    private func openStorageFolder() {
-        guard let containerURL = vaultStore.storageContainerURL else {
-            let alert = NSAlert()
-            alert.messageText = "无法打开文件夹"
-            alert.informativeText = "当前没有可用的存储目录。"
-            alert.addButton(withTitle: "确定")
-            alert.runModal()
-            return
-        }
-
-        let configuration = NSWorkspace.OpenConfiguration()
-        NSWorkspace.shared.open(containerURL, configuration: configuration) { _, error in
-            guard let error else { return }
-            Task { @MainActor in
-                settingsErrorMessage = "Finder 无法打开文件夹：\(error.localizedDescription)"
-            }
         }
     }
 

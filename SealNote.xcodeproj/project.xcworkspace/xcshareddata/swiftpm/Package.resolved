@@ -1,6 +1,15 @@
 {
-  "originHash" : "686c003a792fa4729313691434e1e465535737228dd02995b79e5c267a54f88f",
+  "originHash" : "8140de01bf9ffe02998b79421f39ba1bae954923ebf7ab4b7cca3720ad42ddc0",
   "pins" : [
+    {
+      "identity" : "aaronui-swiftui",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/AaronXu-Lab/AaronUI-SwiftUI.git",
+      "state" : {
+        "revision" : "1b936afe4ec9b0d359e4784558ecb2f2a4087fc2",
+        "version" : "1.5.0"
+      }
+    },
     {
       "identity" : "app-check",
       "kind" : "remoteSourceControl",

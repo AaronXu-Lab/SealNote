@@ -33,7 +33,6 @@ struct HomeView: View {
 
     @State private var searchQuery = VaultStore.shared.searchText
     @State private var showSettings = false
-    @State private var showStrandedDataConfirmation = false
     @State private var showTrash = false
     @State private var editorSheet: MobileEditorSheet?
     @State private var noteToDelete: NoteListItem?
@@ -86,7 +85,16 @@ struct HomeView: View {
 
     var body: some View {
         ZStack {
-            mainContent
+            if vaultStore.needsLocation {
+                VStack(spacing: 20) {
+                    StorageLocationSettings()
+                    Button("设置") { openSettings(route: .data) }
+                }
+                .frame(maxWidth: 420)
+                .padding(24)
+            } else {
+                mainContent
+            }
 
             if appLockStore.showPrivacyScreen {
                 PrivacyScreenView()
@@ -145,17 +153,6 @@ struct HomeView: View {
             if let url = exportedFileURL {
                 ShareSheet(items: [url])
             }
-        }
-        .snAsyncDialog("发现本机笔记", isPresented: Binding(
-            get: { showStrandedDataConfirmation },
-            set: {
-                showStrandedDataConfirmation = $0
-                if !$0 { vaultStore.dismissStrandedDataPrompt() }
-            }
-        ), actionTitle: "合并到 iCloud", operation: {
-            _ = try await vaultStore.mergeLocalDataIntoICloud()
-        }) {
-            Text("检测到本机存储中还有笔记，可能是 iCloud 退出登录期间创建的。是否合并到当前 iCloud 保险库？重复的笔记会保留为「本机副本」。")
         }
         .snDialog("保存密钥", isPresented: Binding(
             get: { MobileFeatureVisibility.encryptionActions && vaultStore.needsKeyExport },
@@ -217,9 +214,6 @@ struct HomeView: View {
             secondary: AUIDialogAction("知道了", closes: true, handler: { vaultStore.lastError = nil })
         ) {
             Text(vaultStore.lastError ?? "")
-        }
-        .onChange(of: vaultStore.strandedLocalDataDetected, initial: true) { _, detected in
-            if detected { showStrandedDataConfirmation = true }
         }
         .task {
             if !MobileFeatureVisibility.tags { vaultStore.selectedTag = nil }
@@ -291,9 +285,7 @@ struct HomeView: View {
                         isRetryingInitialization = false
                     }
                 }
-                if vaultStore.googleDriveAccountID != nil {
-                    Button("打开存储设置") { openSettings(route: .data) }
-                }
+                Button("打开存储设置") { openSettings(route: .data) }
             }
 
         case .ready:
@@ -448,10 +440,6 @@ struct HomeView: View {
             VStack(spacing: DS.memoGap) {
                 if case .failed(let message) = syncStore.status {
                     syncErrorBanner(message)
-                }
-
-                if vaultStore.storageRootMismatch {
-                    syncErrorBanner("iCloud 暂时不可用，正在临时使用本机存储。iCloud 恢复后会自动切回，笔记不会丢失。")
                 }
 
                 if MobileFeatureVisibility.tags {

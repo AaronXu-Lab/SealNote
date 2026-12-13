@@ -31,6 +31,29 @@ final class EncryptedNoteConversionTests: XCTestCase {
         defaults = nil
     }
 
+    func testEncryptedIDFileUsesSavedTitleOrSafeFallback() async throws {
+        try await store.createKeyFile(at: root.appendingPathComponent("test.snkey"))
+        let note = try await store.createNote(body: "# 原标题\n正文", isEncrypted: true)
+        var index = try XCTUnwrap(storage.loadIndex())
+        let entry = try XCTUnwrap(index.entry(for: note.id))
+        let url = root.appendingPathComponent("\(note.id).md")
+        try FileManager.default.moveItem(at: root.appendingPathComponent(entry.fileName), to: url)
+        index.upsert(NoteIndexEntry(noteId: note.id, fileName: url.lastPathComponent, mode: .encrypted, location: .notes))
+        try storage.saveIndex(index)
+        let reader = VaultStore(storage: storage, settings: SettingsStore(defaults: defaults))
+        reader.configureForTesting(vaultId: "conversion-tests")
+        await reader.refreshFromStorage()
+        XCTAssertEqual(reader.lockedEncryptedNotes.first?.title, "原标题")
+        XCTAssertEqual(reader.displayTitle(for: note), "原标题")
+        let file = try storage.loadMarkdownFile(at: url)
+        try storage.saveMarkdownFile(MarkdownNoteFile(noteId: note.id, createdAt: file.createdAt,
+            updatedAt: file.updatedAt, title: nil, body: file.body), at: url)
+        await reader.refreshFromStorage()
+        XCTAssertEqual(reader.lockedEncryptedNotes.first?.title, "加密笔记")
+        XCTAssertFalse(reader.hasStableTitle(for: note))
+        XCTAssertEqual(reader.displayTitle(for: note), "原标题")
+    }
+
     func testMissingFileConvertsAvailableNotesKeepsKeyAndCanRetry() async throws {
         try await store.createKeyFile(at: root.appendingPathComponent("test.snkey"))
         let available = try await store.createNote(body: "Available secret", isEncrypted: true)

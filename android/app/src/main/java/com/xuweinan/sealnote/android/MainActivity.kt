@@ -26,6 +26,9 @@ class MainActivity : ComponentActivity() {
     private val viewModel: NoteViewModel by viewModels()
     private val authorization by lazy { DriveAuthorization(this) }
 
+    private val folder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) viewModel.selectTree(uri)
+    }
     private val consent = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
             try {
@@ -58,6 +61,7 @@ class MainActivity : ComponentActivity() {
             SealNoteScreen(
                 model = viewModel,
                 connect = ::connectDrive,
+                chooseFolder = { folder.launch(null) },
                 openMarkdown = { importMarkdown.launch(arrayOf("*/*")) },
                 openKey = { importKey.launch(arrayOf("*/*")) },
                 export = ::exportFile,

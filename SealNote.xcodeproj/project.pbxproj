@@ -7,10 +7,10 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		000000000000000631000000 /* GoogleSignIn in Frameworks */ = {isa = PBXBuildFile; productRef = 000000000000000612000000 /* GoogleSignIn */; };
-		000000000000000632000000 /* GoogleSignIn in Frameworks */ = {isa = PBXBuildFile; productRef = 000000000000000612000000 /* GoogleSignIn */; };
 		000000000000000620000000 /* MarkdownView in Frameworks */ = {isa = PBXBuildFile; productRef = 000000000000000610000000 /* MarkdownView */; };
 		000000000000000630000000 /* MarkdownView in Frameworks */ = {isa = PBXBuildFile; productRef = 000000000000000610000000 /* MarkdownView */; };
+		000000000000000631000000 /* GoogleSignIn in Frameworks */ = {isa = PBXBuildFile; productRef = 000000000000000612000000 /* GoogleSignIn */; };
+		000000000000000632000000 /* GoogleSignIn in Frameworks */ = {isa = PBXBuildFile; productRef = 000000000000000612000000 /* GoogleSignIn */; };
 		000000000000000640000000 /* CLIProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000124 /* CLIProtocol.swift */; };
 		000000000000000641000000 /* CLIProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000124 /* CLIProtocol.swift */; };
 		000000000000000642000000 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000125 /* main.swift */; };
@@ -344,11 +344,6 @@
 				TargetAttributes = {
 					000000000000000100000000 = {
 						CreatedOnToolsVersion = 26.3;
-						SystemCapabilities = {
-							com.apple.iCloud = {
-								enabled = 1;
-							};
-						};
 					};
 					000000000000000200000000 = {
 						CreatedOnToolsVersion = 26.3;
@@ -356,11 +351,6 @@
 					};
 					000000000000000500000000 = {
 						CreatedOnToolsVersion = 26.3;
-						SystemCapabilities = {
-							com.apple.iCloud = {
-								enabled = 1;
-							};
-						};
 					};
 					000000000000000700000000 = {
 						CreatedOnToolsVersion = 27.0;
@@ -383,7 +373,7 @@
 			packageReferences = (
 				000000000000000600000000 /* XCRemoteSwiftPackageReference "MarkdownView" */,
 				000000000000000602000000 /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */,
-				B886DBD3306938A000C092B6 /* XCLocalSwiftPackageReference "../AaronUI-SwiftUI" */,
+				B886DBD3306938A000C092B6 /* XCRemoteSwiftPackageReference "AaronUI-SwiftUI" */,
 			);
 			preferredProjectObjectVersion = 90;
 			productRefGroup = 000000000000000000000020 /* Products */;
@@ -644,9 +634,10 @@
 				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = "Icon2 Icon3";
 				ASSETCATALOG_COMPILER_APPICON_NAME = Icon;
 				CODE_SIGN_ENTITLEMENTS = SealNote/SealNoteDebug.entitlements;
+				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 14;
-				DEVELOPMENT_TEAM = 9YN3F4M9PY;
+				DEVELOPMENT_TEAM = "";
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SELECTED_FILES = readonly;
@@ -672,11 +663,12 @@
 				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "@executable_path/../Frameworks";
 				MARKETING_VERSION = 0.14.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.xuweinan.sealnotes;
-				SEALNOTE_GOOGLE_CLIENT_ID = "";
-				SEALNOTE_GOOGLE_REVERSED_CLIENT_ID = "$(PRODUCT_BUNDLE_IDENTIFIER).google-drive-unconfigured";
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				PROVISIONING_PROFILE_SPECIFIER = "";
 				REGISTER_APP_GROUPS = YES;
 				SDKROOT = auto;
+				SEALNOTE_GOOGLE_CLIENT_ID = "";
+				SEALNOTE_GOOGLE_REVERSED_CLIENT_ID = "$(PRODUCT_BUNDLE_IDENTIFIER).google-drive-unconfigured";
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
@@ -696,9 +688,10 @@
 				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = "Icon2 Icon3";
 				ASSETCATALOG_COMPILER_APPICON_NAME = Icon;
 				CODE_SIGN_ENTITLEMENTS = SealNote/SealNote.entitlements;
+				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 14;
-				DEVELOPMENT_TEAM = 9YN3F4M9PY;
+				DEVELOPMENT_TEAM = "";
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SELECTED_FILES = readonly;
@@ -724,11 +717,12 @@
 				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "@executable_path/../Frameworks";
 				MARKETING_VERSION = 0.14.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.xuweinan.sealnotes;
-				SEALNOTE_GOOGLE_CLIENT_ID = "";
-				SEALNOTE_GOOGLE_REVERSED_CLIENT_ID = "$(PRODUCT_BUNDLE_IDENTIFIER).google-drive-unconfigured";
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				PROVISIONING_PROFILE_SPECIFIER = "";
 				REGISTER_APP_GROUPS = YES;
 				SDKROOT = auto;
+				SEALNOTE_GOOGLE_CLIENT_ID = "";
+				SEALNOTE_GOOGLE_REVERSED_CLIENT_ID = "$(PRODUCT_BUNDLE_IDENTIFIER).google-drive-unconfigured";
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
@@ -788,11 +782,11 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = Icon;
-				CODE_SIGN_ENTITLEMENTS = SealNote/SealNoteMac.entitlements;
+				CODE_SIGN_ENTITLEMENTS = SealNote/SealNoteMacLocal.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 14;
-				DEVELOPMENT_TEAM = BPP589VP97;
+				DEVELOPMENT_TEAM = "";
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_PREVIEWS = YES;
@@ -804,11 +798,11 @@
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
 				MARKETING_VERSION = 0.14.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.xuweinan.sealnote;
-				SEALNOTE_GOOGLE_CLIENT_ID = "";
-				SEALNOTE_GOOGLE_REVERSED_CLIENT_ID = "$(PRODUCT_BUNDLE_IDENTIFIER).google-drive-unconfigured";
 				PRODUCT_NAME = "Seal Note";
 				REGISTER_APP_GROUPS = YES;
 				SDKROOT = macosx;
+				SEALNOTE_GOOGLE_CLIENT_ID = "";
+				SEALNOTE_GOOGLE_REVERSED_CLIENT_ID = "$(PRODUCT_BUNDLE_IDENTIFIER).google-drive-unconfigured";
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SUPPORTED_PLATFORMS = macosx;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
@@ -823,11 +817,11 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = Icon;
-				CODE_SIGN_ENTITLEMENTS = SealNote/SealNoteMac.entitlements;
+				CODE_SIGN_ENTITLEMENTS = SealNote/SealNoteMacLocal.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 14;
-				DEVELOPMENT_TEAM = BPP589VP97;
+				DEVELOPMENT_TEAM = "";
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_PREVIEWS = YES;
@@ -839,11 +833,11 @@
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
 				MARKETING_VERSION = 0.14.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.xuweinan.sealnote;
-				SEALNOTE_GOOGLE_CLIENT_ID = "";
-				SEALNOTE_GOOGLE_REVERSED_CLIENT_ID = "$(PRODUCT_BUNDLE_IDENTIFIER).google-drive-unconfigured";
 				PRODUCT_NAME = "Seal Note";
 				REGISTER_APP_GROUPS = YES;
 				SDKROOT = macosx;
+				SEALNOTE_GOOGLE_CLIENT_ID = "";
+				SEALNOTE_GOOGLE_REVERSED_CLIENT_ID = "$(PRODUCT_BUNDLE_IDENTIFIER).google-drive-unconfigured";
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SUPPORTED_PLATFORMS = macosx;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
@@ -861,7 +855,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				CREATE_INFOPLIST_SECTION_IN_BINARY = YES;
 				CURRENT_PROJECT_VERSION = 6;
-				DEVELOPMENT_TEAM = BPP589VP97;
+				DEVELOPMENT_TEAM = "";
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -887,7 +881,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				CREATE_INFOPLIST_SECTION_IN_BINARY = YES;
 				CURRENT_PROJECT_VERSION = 6;
-				DEVELOPMENT_TEAM = BPP589VP97;
+				DEVELOPMENT_TEAM = "";
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -912,7 +906,7 @@
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = BPP589VP97;
+				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
 				MARKETING_VERSION = 1.0;
@@ -934,7 +928,7 @@
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = BPP589VP97;
+				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
 				MARKETING_VERSION = 1.0;
@@ -1003,22 +997,7 @@
 		};
 /* End XCConfigurationList section */
 
-/* Begin XCLocalSwiftPackageReference section */
-		B886DBD3306938A000C092B6 /* XCLocalSwiftPackageReference "../AaronUI-SwiftUI" */ = {
-			isa = XCLocalSwiftPackageReference;
-			relativePath = "../AaronUI-SwiftUI";
-		};
-/* End XCLocalSwiftPackageReference section */
-
 /* Begin XCRemoteSwiftPackageReference section */
-		000000000000000602000000 /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/google/GoogleSignIn-iOS.git";
-			requirement = {
-				kind = exactVersion;
-				version = 10.1.0;
-			};
-		};
 		000000000000000600000000 /* XCRemoteSwiftPackageReference "MarkdownView" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/LiYanan2004/MarkdownView.git";
@@ -1027,22 +1006,38 @@
 				version = 3.0.0;
 			};
 		};
+		000000000000000602000000 /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/google/GoogleSignIn-iOS.git";
+			requirement = {
+				kind = exactVersion;
+				version = 10.1.0;
+			};
+		};
+		B886DBD3306938A000C092B6 /* XCRemoteSwiftPackageReference "AaronUI-SwiftUI" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/AaronXu-Lab/AaronUI-SwiftUI.git";
+			requirement = {
+				kind = exactVersion;
+				version = 1.5.0;
+			};
+		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
-		000000000000000612000000 /* GoogleSignIn */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 000000000000000602000000 /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */;
-			productName = GoogleSignIn;
-		};
 		000000000000000610000000 /* MarkdownView */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = 000000000000000600000000 /* XCRemoteSwiftPackageReference "MarkdownView" */;
 			productName = MarkdownView;
 		};
+		000000000000000612000000 /* GoogleSignIn */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 000000000000000602000000 /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */;
+			productName = GoogleSignIn;
+		};
 		B886DBD4306938A000C092B6 /* AaronUI */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = B886DBD3306938A000C092B6 /* XCLocalSwiftPackageReference "../AaronUI-SwiftUI" */;
+			package = B886DBD3306938A000C092B6 /* XCRemoteSwiftPackageReference "AaronUI-SwiftUI" */;
 			productName = AaronUI;
 		};
 /* End XCSwiftPackageProductDependency section */

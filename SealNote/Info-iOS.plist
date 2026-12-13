@@ -39,18 +39,6 @@
 	<string>public.app-category.utilities</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>用于解锁加密笔记。</string>
-	<key>NSUbiquitousContainers</key>
-	<dict>
-		<key>iCloud.com.xuweinan.sealnote</key>
-		<dict>
-			<key>NSUbiquitousContainerIsDocumentScopePublic</key>
-			<true/>
-			<key>NSUbiquitousContainerName</key>
-			<string>Seal Note</string>
-			<key>NSUbiquitousContainerSupportedFolderLevels</key>
-			<string>Any</string>
-		</dict>
-	</dict>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

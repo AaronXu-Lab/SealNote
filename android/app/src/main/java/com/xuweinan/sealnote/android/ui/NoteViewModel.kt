@@ -1,6 +1,8 @@
 package com.xuweinan.sealnote.android.ui
 
 import android.app.Application
+import com.xuweinan.sealnote.android.sync.DriveApi
+import com.xuweinan.sealnote.android.sync.DriveFolder
 import android.net.Uri
 import androidx.annotation.StringRes
 import androidx.lifecycle.AndroidViewModel
@@ -48,6 +50,7 @@ internal data class ScreenState(
     val query: String = "",
     val busy: Boolean = false,
     val authorizing: Boolean = false,
+    val folders: List<DriveFolder>? = null,
     @get:StringRes val message: Int? = null,
 )
 
@@ -62,7 +65,7 @@ internal class NoteViewModel(
     val screen = _screen.asStateFlow()
 
     init {
-        load()
+        if (sync.location.value != null) load() else update { copy(loading = false) }
     }
 
     fun load() {
@@ -106,7 +109,7 @@ internal class NoteViewModel(
             val id = app.vault.save(draft.base, draft.text)
             _screen.value = _screen.value.copy(selection = Selection.Existing(id), draft = null)
             sync.scheduleAfterWrite()
-            message(R.string.note_saved)
+            message(if (sync.status.value.account != null) R.string.sync_queued else R.string.note_saved)
         }
     }
 
@@ -174,9 +177,33 @@ internal class NoteViewModel(
 
     fun setAuthorizing(value: Boolean) = update { copy(authorizing = value) }
 
+    private var accessToken: String? = null
+
+    fun selectTree(uri: Uri) = operation(R.string.folder_failed) {
+        sync.selectTree(uri)
+        update { ScreenState(loading = false) }
+    }
+
     fun acceptAuthorization(token: String) {
-        operation(R.string.google_setup_failed) { sync.connect(token) }
         setAuthorizing(false)
+        operation(R.string.google_setup_failed) {
+            val folders = DriveApi(token).folders()
+            accessToken = token
+            update { copy(folders = folders) }
+        }
+    }
+
+    fun cancelFolders() {
+        accessToken = null
+        update { copy(folders = null) }
+    }
+
+    fun openDrive(folder: DriveFolder?, name: String) = operation(R.string.google_setup_failed) {
+        val token = checkNotNull(accessToken)
+        val chosen = folder ?: DriveApi(token).createFolder(name.trim())
+        sync.connect(token, chosen)
+        accessToken = null
+        update { ScreenState(loading = false) }
     }
 
     fun pauseSync() = operation(R.string.sync_pause_failed) { sync.pause() }

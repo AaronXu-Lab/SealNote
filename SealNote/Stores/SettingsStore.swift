@@ -132,19 +132,6 @@ final class SettingsStore: ObservableObject {
         didSet { defaults.set(needsKeyExportPending, forKey: Keys.needsKeyExportPending) }
     }
 
-    /// Which storage root the vault is pinned to: "icloud", "local", or nil (not yet
-    /// decided). Pinning stops the vault from silently forking to local when iCloud
-    /// briefly disappears, and back again (P0-3).
-    @Published var pinnedStorageRoot: String? {
-        didSet {
-            if let pinnedStorageRoot {
-                defaults.set(pinnedStorageRoot, forKey: Keys.pinnedStorageRoot)
-            } else {
-                defaults.removeObject(forKey: Keys.pinnedStorageRoot)
-            }
-        }
-    }
-
     @Published var editorFontSize: Double {
         didSet {
             let clamped = Self.clampedFontSize(editorFontSize)
@@ -278,7 +265,6 @@ final class SettingsStore: ObservableObject {
         self.hasSeenFirstKeyPrompt = defaults.bool(forKey: Keys.hasSeenFirstKeyPrompt)
         self.hasSeededDefaultNotes = defaults.bool(forKey: Keys.hasSeededDefaultNotes)
         self.needsKeyExportPending = defaults.bool(forKey: Keys.needsKeyExportPending)
-        self.pinnedStorageRoot = defaults.string(forKey: Keys.pinnedStorageRoot)
 
         let storedFontSize = defaults.double(forKey: Keys.editorFontSize)
         if storedFontSize > 0 {
@@ -354,7 +340,6 @@ final class SettingsStore: ObservableObject {
         hasSeenFirstKeyPrompt = false
         hasSeededDefaultNotes = false
         needsKeyExportPending = false
-        pinnedStorageRoot = nil
         editorFontSize = Self.defaultEditorFontSize
         editorLineHeightMultiple = Self.defaultEditorLineHeightMultiple
         limitEditorMaximumWidth = Self.defaultLimitEditorMaximumWidth
@@ -491,7 +476,6 @@ final class SettingsStore: ObservableObject {
         static let hasSeenFirstKeyPrompt = "SNHasSeenFirstKeyPrompt"
         static let hasSeededDefaultNotes = "SNHasSeededDefaultNotes"
         static let needsKeyExportPending = "SNNeedsKeyExportPending"
-        static let pinnedStorageRoot = "SNPinnedStorageRoot"
         static let editorFontSize = "SNMacEditorFontSize"
         static let editorLineHeightMultiple = "SNMacEditorLineHeightMultiple"
         static let limitEditorMaximumWidth = "SNLimitEditorMaximumWidth"

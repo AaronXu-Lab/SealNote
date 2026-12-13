@@ -21,6 +21,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
+internal data class DriveFolder(val id: String, val name: String)
 internal data class DriveAccount(val id: String, val email: String)
 internal data class RemoteRevision(val driveId: String, val revisionId: String)
 
@@ -41,6 +42,7 @@ internal class DriveApi(
     private val token: String,
     private val root: HttpUrl = "https://www.googleapis.com/".toHttpUrl(),
     private val client: OkHttpClient = http,
+    private val folderId: String? = null,
 ) : RevisionDrive {
     override suspend fun account(): DriveAccount {
         val user = get("drive/v3/about", "fields" to "user(permissionId,emailAddress)").getJSONObject("user")
@@ -49,6 +51,35 @@ internal class DriveApi(
         }
     }
 
+    suspend fun folders(): List<DriveFolder> {
+        val result = mutableListOf<DriveFolder>()
+        var page: String? = null
+        do {
+            val response = get("drive/v3/files", "spaces" to "drive",
+                "q" to "trashed = false and mimeType = 'application/vnd.google-apps.folder' and appProperties has { key='sealnote' and value='android-folder-v1' }",
+                "fields" to "nextPageToken,incompleteSearch,files(id,name)", "pageToken" to page)
+            check(!response.optBoolean("incompleteSearch"))
+            val entries = response.getJSONArray("files")
+            for (i in 0 until entries.length()) {
+                val file = entries.getJSONObject(i)
+                result.add(DriveFolder(file.getString("id"), file.getString("name")))
+            }
+            page = response.optString("nextPageToken").ifBlank { null }
+        } while (page != null)
+        return result
+    }
+
+    suspend fun createFolder(name: String): DriveFolder {
+        require(name.isNotBlank())
+        val body = JSONObject().put("name", name).put("mimeType", "application/vnd.google-apps.folder")
+            .put("appProperties", JSONObject().put("sealnote", "android-folder-v1"))
+        val response = JSONObject(request(Request.Builder().url(endpoint("drive/v3/files"))
+            .post(body.toString().toRequestBody("application/json".toMediaType()))))
+        return DriveFolder(response.getString("id"), name)
+    }
+
+    private fun parent(): String = checkNotNull(folderId).also { require(it.matches(Regex("[a-zA-Z0-9_-]+"))) }
+
     override suspend fun list(): List<RemoteRevision> {
         val revisions = mutableListOf<RemoteRevision>()
         var pageToken: String? = null
@@ -56,8 +87,8 @@ internal class DriveApi(
         do {
             val response = get(
                 "drive/v3/files",
-                "spaces" to "appDataFolder",
-                "q" to "trashed = false and appProperties has { key='sealnote' and value='android-v1' }",
+                "spaces" to "drive",
+                "q" to "trashed = false and '${parent()}' in parents and appProperties has { key='sealnote' and value='android-v1' }",
                 "fields" to "nextPageToken,incompleteSearch,files(id,name)",
                 "pageSize" to "1000",
                 "pageToken" to pageToken,
@@ -85,7 +116,7 @@ internal class DriveApi(
     }
 
     override suspend fun generateId(): String =
-        get("drive/v3/files/generateIds", "space" to "appDataFolder", "count" to "1")
+        get("drive/v3/files/generateIds", "space" to "drive", "count" to "1")
             .getJSONArray("ids").getString(0)
 
     override suspend fun create(driveId: String, revision: Revision) {
@@ -93,7 +124,7 @@ internal class DriveApi(
             .put("id", driveId)
             .put("name", revision.id + ".md")
             .put("mimeType", "text/markdown")
-            .put("parents", JSONArray().put("appDataFolder"))
+            .put("parents", JSONArray().put(parent()))
             .put("appProperties", JSONObject().put("sealnote", "android-v1"))
         val body = MultipartBody.Builder()
             .setType("multipart/related".toMediaType())

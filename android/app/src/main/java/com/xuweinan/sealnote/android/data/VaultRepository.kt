@@ -27,8 +27,25 @@ internal data class VaultSnapshot(
 
 internal class MissingKeyException : Exception()
 
-internal class VaultRepository(private val files: VaultFiles) {
+internal class VaultRepository(initial: VaultFiles?) {
+    private var current = initial
+    private val files get() = checkNotNull(current) { "Choose a storage location first" }
     private val mutex = Mutex()
+
+    suspend fun switchTo(next: VaultFiles, commit: () -> Unit) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val existing = next.readRevisions()
+            val storedKeys = next.readKeys()
+            commit()
+            current = next
+            revisions.clear()
+            keys.clear()
+            revisions.putAll(existing.associateBy { it.id })
+            keys.putAll(storedKeys.associateBy { it.fingerprint })
+            publish()
+            loaded = true
+        }
+    }
     private var loaded = false
     private val revisions = linkedMapOf<String, Revision>()
     private val keys = sortedMapOf<String, VaultKeyFile>()

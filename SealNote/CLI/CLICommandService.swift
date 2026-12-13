@@ -30,6 +30,7 @@ final class CLICommandService {
         }
 
         do {
+            if vaultStore.needsLocation && request.command != "status" { throw StorageError.locationUnavailable }
             let result: CLIResponseResult
             switch request.command {
             case "status":
@@ -70,7 +71,7 @@ final class CLICommandService {
         return CLIResponseResult(status: CLIStatusPayload(
             service: "ready",
             appVersion: version,
-            storage: vaultStore.isUsingICloudStorage ? "icloud" : "local",
+            storage: vaultStore.needsLocation ? "unconfigured" : (vaultStore.googleDriveAccountID == nil ? "local" : "drive"),
             encryptedAccessEnabled: settings.cliEncryptedAccessEnabled,
             encryptionKeyAvailable: vaultStore.isKeyLoaded
         ))

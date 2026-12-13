@@ -1,6 +1,6 @@
 # macOS AaronUI 接入
 
-开发阶段与 iOS 共用本地 `../AaronUI-SwiftUI` 依赖，SealNoteMac 已链接 AaronUI。路径与切回 GitHub 的方式见[来源切换说明](aaronui-dependency.md)。
+iOS 和 macOS 共用 GitHub 上的 AaronUI，精确锁定 1.5.0。见[依赖说明](aaronui-dependency.md)。
 
 ## 已替换
 

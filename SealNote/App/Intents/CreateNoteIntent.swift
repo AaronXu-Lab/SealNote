@@ -25,6 +25,7 @@ struct CreateNoteIntent: AppIntent {
         }
 
         let vaultStore = VaultStore.shared
+        guard !vaultStore.needsLocation else { throw StorageError.locationUnavailable }
         if case .loading = vaultStore.state {
             await vaultStore.initialize()
         }

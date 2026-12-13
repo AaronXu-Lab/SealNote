@@ -102,7 +102,10 @@ struct IPadNoteWindow: View {
 
     var body: some View {
         Group {
-            switch loadState {
+            if vaultStore.needsLocation {
+                StorageLocationSettings().padding()
+            } else {
+                switch loadState {
             case .loading:
                 AUILoading(label: "正在载入笔记…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -128,6 +131,7 @@ struct IPadNoteWindow: View {
                     }
                 }, close: { dismiss() })
             }
+            }
         }
         .onAppear {
             registry.register(noteID)
@@ -135,7 +139,8 @@ struct IPadNoteWindow: View {
         .onDisappear {
             registry.unregister(noteID)
         }
-        .task(id: noteID) {
+        .task(id: vaultStore.state == .ready) {
+            guard !vaultStore.needsLocation else { return }
             await loadNote()
         }
         .onChange(of: scenePhase) { _, phase in

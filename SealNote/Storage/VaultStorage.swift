@@ -15,7 +15,7 @@ nonisolated func postVaultStorageMutation(at url: URL) {
 }
 
 nonisolated enum StorageError: Error, LocalizedError {
-    case iCloudUnavailable
+    case locationUnavailable
     case directoryCreationFailed
     case fileWriteFailed
     case fileReadFailed
@@ -28,7 +28,7 @@ nonisolated enum StorageError: Error, LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .iCloudUnavailable: return "iCloud is not available"
+        case .locationUnavailable: return "请在 Seal Note 中选择可读写的存储位置。"
         case .directoryCreationFailed: return "Failed to create directory"
         case .fileWriteFailed: return "Failed to write file"
         case .fileReadFailed: return "Failed to read file"
@@ -37,7 +37,7 @@ nonisolated enum StorageError: Error, LocalizedError {
         case .fileMoveFailed: return "Failed to move file"
         case .atomicWriteFailed: return "Atomic write failed"
         case .invalidData: return "Invalid data"
-        case .iCloudDownloadPending: return "iCloud file is still downloading"
+        case .iCloudDownloadPending: return "文件仍在下载中。"
         }
     }
 }
@@ -111,7 +111,7 @@ extension VaultStorage {
         location: NoteFileLocation = .notes
     ) throws -> NoteAttachmentManifest {
         guard let url = attachmentManifestURL(for: noteId, location: location) else {
-            throw StorageError.iCloudUnavailable
+            throw StorageError.locationUnavailable
         }
         guard FileManager.default.fileExists(atPath: url.path) else {
             return .empty(for: noteId)
@@ -151,7 +151,7 @@ extension VaultStorage {
     ) throws {
         guard let source = attachmentDirectoryURL(for: noteId, location: sourceLocation),
               let destination = attachmentDirectoryURL(for: noteId, location: destinationLocation) else {
-            throw StorageError.iCloudUnavailable
+            throw StorageError.locationUnavailable
         }
         let fm = FileManager.default
         guard fm.fileExists(atPath: source.path) else { return }
@@ -171,7 +171,7 @@ extension VaultStorage {
         location: NoteFileLocation = .notes
     ) throws {
         guard let directory = attachmentDirectoryURL(for: noteId, location: location) else {
-            throw StorageError.iCloudUnavailable
+            throw StorageError.locationUnavailable
         }
         let fm = FileManager.default
         guard fm.fileExists(atPath: directory.path) else { return }
@@ -181,7 +181,7 @@ extension VaultStorage {
 
     nonisolated func listMarkdownFiles(in location: NoteFileLocation) throws -> [URL] {
         guard let container = containerURL else {
-            throw StorageError.iCloudUnavailable
+            throw StorageError.locationUnavailable
         }
         let dirURL = location == .notes ? container : container.appendingPathComponent(location.rawValue)
         return try listMarkdownFilesInDirectory(dirURL)
@@ -214,7 +214,7 @@ extension VaultStorage {
 
     nonisolated func emptyTrash() throws {
         guard let trashURL = containerURL?.appendingPathComponent("trash") else {
-            throw StorageError.iCloudUnavailable
+            throw StorageError.locationUnavailable
         }
         let fm = FileManager.default
         guard fm.fileExists(atPath: trashURL.path) else { return }
@@ -225,7 +225,7 @@ extension VaultStorage {
 
     nonisolated func createConflictCopy(for url: URL) throws -> URL {
         guard let container = containerURL else {
-            throw StorageError.iCloudUnavailable
+            throw StorageError.locationUnavailable
         }
 
         let timestamp = Int(Date().timeIntervalSince1970)

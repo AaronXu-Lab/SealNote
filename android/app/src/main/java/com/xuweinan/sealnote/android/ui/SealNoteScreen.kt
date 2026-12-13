@@ -70,11 +70,13 @@ import java.time.format.FormatStyle
 internal fun SealNoteScreen(
     model: NoteViewModel,
     connect: () -> Unit,
+    chooseFolder: () -> Unit,
     openMarkdown: () -> Unit,
     openKey: () -> Unit,
     export: (ExportFile) -> Unit,
 ) {
     val state by model.screen.collectAsStateWithLifecycle()
+    val location by model.sync.location.collectAsStateWithLifecycle()
     val vault by model.vault.collectAsStateWithLifecycle()
     val sync by model.sync.status.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
@@ -112,11 +114,19 @@ internal fun SealNoteScreen(
                 }
                 when {
                     state.loading -> LoadingPane()
-                    state.loadFailed -> EmptyPane(stringResource(R.string.local_load_failed)) {
+                    location == null || state.loadFailed -> EmptyPane(stringResource(
+                        if (state.loadFailed) R.string.local_load_failed else R.string.choose_location
+                    )) {
+                        val idle = !state.busy && !state.authorizing
+                        TextButton(onClick = chooseFolder, enabled = idle) { Text(stringResource(R.string.choose_folder)) }
+                        TextButton(onClick = connect, enabled = idle) { Text(stringResource(R.string.connect)) }
+                        if (state.loadFailed)
                         TextButton(onClick = model::load) { Text(stringResource(R.string.retry)) }
                     }
                     state.destination == Destination.SETTINGS -> SettingsPane(
                         status = sync,
+                        location = location.orEmpty(),
+                        chooseFolder = chooseFolder,
                         fingerprints = vault.fingerprints,
                         busy = state.busy || state.authorizing,
                         back = { model.destination(Destination.NOTES) },
@@ -174,6 +184,36 @@ internal fun SealNoteScreen(
                     }
                 }
             }
+        }
+        state.folders?.let { folders ->
+            var name by remember { mutableStateOf("Seal Note") }
+            AlertDialog(
+                onDismissRequest = { if (!state.busy) model.cancelFolders() },
+                title = { Text("Google Drive") },
+                text = {
+                    LazyColumn {
+                        items(folders, key = { it.id }) { folder ->
+                            TextButton(onClick = { model.openDrive(folder, "") }, enabled = !state.busy) {
+                                Text(folder.name)
+                            }
+                        }
+                        item {
+                            OutlinedTextField(value = name, onValueChange = { name = it },
+                                label = { Text(stringResource(R.string.folder_name)) }, singleLine = true)
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { model.openDrive(null, name) }, enabled = !state.busy && name.isNotBlank()) {
+                        Text(stringResource(R.string.create_folder))
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = model::cancelFolders, enabled = !state.busy) {
+                        Text(stringResource(android.R.string.cancel))
+                    }
+                }
+            )
         }
         onDiscard?.let { action ->
             AlertDialog(

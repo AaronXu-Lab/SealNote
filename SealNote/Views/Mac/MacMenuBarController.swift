@@ -124,30 +124,35 @@ final class MacMenuBarController: NSObject, NSMenuDelegate {
 
         menu.addItem(.separator())
 
-        switch vaultStore.state {
-        case .loading:
-            addStatusItem(vaultStore.isUsingICloudStorage ? "正在等待 iCloud 加载…" : "正在加载笔记…", to: menu)
-        case .error(let message):
-            let failureItem = NSMenuItem(title: "笔记加载失败", action: nil, keyEquivalent: "")
-            failureItem.toolTip = message
-            menu.addItem(failureItem)
-            let retryItem = NSMenuItem(title: "重试", action: #selector(retryLoadingNotes), keyEquivalent: "")
-            retryItem.target = self
-            menu.addItem(retryItem)
-        case .ready:
-            let recentItems = recentMenuNotes()
-            let waitingForCloud = vaultStore.pendingDownloadCount > 0
-            if recentItems.isEmpty && waitingForCloud {
-                addStatusItem("正在等待 iCloud 加载…", to: menu)
-            }
-            for (index, recentItem) in recentItems.enumerated() {
-                menu.addItem(menuItem(for: recentItem, index: index))
-            }
-            if recentItems.isEmpty && !waitingForCloud {
-                addStatusItem("暂无笔记", to: menu)
+        if vaultStore.needsLocation {
+            let choose = NSMenuItem(title: "选择存储位置…", action: #selector(showSettings), keyEquivalent: "")
+            choose.target = self
+            menu.addItem(choose)
+        } else {
+            switch vaultStore.state {
+            case .loading:
+                addStatusItem("正在加载笔记…", to: menu)
+            case .error(let message):
+                let failureItem = NSMenuItem(title: "笔记加载失败", action: nil, keyEquivalent: "")
+                failureItem.toolTip = message
+                menu.addItem(failureItem)
+                let retryItem = NSMenuItem(title: "重试", action: #selector(retryLoadingNotes), keyEquivalent: "")
+                retryItem.target = self
+                menu.addItem(retryItem)
+            case .ready:
+                let recentItems = recentMenuNotes()
+                let waitingForCloud = vaultStore.pendingDownloadCount > 0
+                if recentItems.isEmpty && waitingForCloud {
+                    addStatusItem("正在等待文件加载…", to: menu)
+                }
+                for (index, recentItem) in recentItems.enumerated() {
+                    menu.addItem(menuItem(for: recentItem, index: index))
+                }
+                if recentItems.isEmpty && !waitingForCloud {
+                    addStatusItem("暂无笔记", to: menu)
+                }
             }
         }
-
         let showsCount = vaultStore.state == .ready && vaultStore.pendingDownloadCount == 0
         let allNotesTitle = showsCount ? "全部笔记(\(vaultStore.totalNoteCount))..." : "全部笔记…"
         let allNotesItem = NSMenuItem(title: allNotesTitle, action: #selector(showAllNotes), keyEquivalent: "")
@@ -204,7 +209,20 @@ final class MacMenuBarController: NSObject, NSMenuDelegate {
         }
     }
 
+    private var pendingAction: (() -> Void)?
+
+    func resumeAfterSelection() {
+        let action = pendingAction
+        pendingAction = nil
+        action?()
+    }
+
     @objc private func handleNewNote() {
+        guard !vaultStore.needsLocation else {
+            pendingAction = { [weak self] in self?.handleNewNote() }
+            openSettingsWindow()
+            return
+        }
         let mouseLocation = StickyNoteWindowManager.currentMouseLocation()
         let wantEncrypted = vaultStore.isKeyLoaded && settings.preferredNoteMode == .encrypted
 
@@ -279,6 +297,11 @@ final class MacMenuBarController: NSObject, NSMenuDelegate {
     }
 
     private func openRecentNote(at index: Int) {
+        guard !vaultStore.needsLocation else {
+            pendingAction = { [weak self] in self?.openRecentNote(at: index) }
+            openSettingsWindow()
+            return
+        }
         let items = recentMenuNotes()
         guard items.indices.contains(index) else { return }
         switch items[index] {
@@ -315,6 +338,7 @@ final class MacMenuBarController: NSObject, NSMenuDelegate {
     }
 
     func openAllNotesWindow() {
+        guard !vaultStore.needsLocation else { openSettingsWindow(); return }
         if allNotesWindow == nil {
             let hostingView = NSHostingView(rootView: AllNotesView())
             let window = NSWindow(
@@ -347,6 +371,7 @@ final class MacMenuBarController: NSObject, NSMenuDelegate {
     }
 
     func openTrashWindow() {
+        guard !vaultStore.needsLocation else { openSettingsWindow(); return }
         if trashWindow == nil {
             let hostingView = NSHostingView(rootView: TrashView())
             let window = NSWindow(
@@ -556,6 +581,7 @@ final class MacMenuBarController: NSObject, NSMenuDelegate {
 
 extension MacMenuBarController: NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
+        if notification.object as? NSWindow === settingsWindow { pendingAction = nil }
         guard let window = notification.object as? NSWindow else { return }
         if window == allNotesWindow {
             allNotesWindow = nil
