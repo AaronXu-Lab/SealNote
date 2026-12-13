@@ -6,8 +6,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/AaronXu-Lab/AaronUI-SwiftUI.git",
       "state" : {
-        "revision" : "1b936afe4ec9b0d359e4784558ecb2f2a4087fc2",
-        "version" : "1.5.0"
+        "revision" : "1756ecfafb8bf86c3bc7d428544aa577da075f8a",
+        "version" : "1.5.3"
       }
     },
     {

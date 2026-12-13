@@ -1,5 +1,4 @@
 import Foundation
-import GoogleSignIn
 import AppKit
 import SwiftUI
 
@@ -10,6 +9,10 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
     private let privacyLockCoordinator = MacPrivacyLockCoordinator()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        #if DEBUG
+        // Hosted unit tests provide their own vaults and credentials.
+        if NSClassFromString("XCTestCase") != nil { return }
+        #endif
         NSApp.setActivationPolicy(.accessory)
 
         privacyLockCoordinator.start()
@@ -52,7 +55,7 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
 
     func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls {
-            _ = GIDSignIn.sharedInstance.handle(url)
+            MacDriveAuthorization.shared.resume(url)
         }
     }
 

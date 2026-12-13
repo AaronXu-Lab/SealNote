@@ -111,13 +111,38 @@ nonisolated struct GoogleDriveAPI: GoogleDriveTransport {
         try await files(query: "mimeType = 'application/vnd.google-apps.folder' and appProperties has { key='sealnote' and value='apple-v1' }")
     }
 
-    func createFolder(named name: String) async throws -> DriveFile {
+    #if os(macOS)
+    static func availableFolderName(among names: Set<String>) -> String {
+        let base = "Seal Note"
+        var name = base
+        var suffix = 2
+        while names.contains(name) {
+            name = "\(base) \(suffix)"
+            suffix += 1
+        }
+        return name
+    }
+
+    func defaultFolder() async throws -> DriveFile {
+        // A marker, never a matching display name, identifies our library across Macs.
+        let marked = try await files(query: "mimeType = 'application/vnd.google-apps.folder' and appProperties has { key='sealnoteDefault' and value='apple-v1' }")
+        if let existing = marked.min(by: { $0.id < $1.id }) { return existing }
+        // drive.file only exposes files granted to this app.
+        let siblings = try await files(query: "'root' in parents and name contains 'Seal Note'")
+        let name = Self.availableFolderName(among: Set(siblings.map(\.name)))
+        return try await createFolder(named: name, isDefault: true)
+    }
+    #endif
+
+    func createFolder(named name: String, isDefault: Bool = false) async throws -> DriveFile {
         var create = URLRequest(url: URL(string: "https://www.googleapis.com/drive/v3/files?fields=id,name")!)
         create.httpMethod = "POST"
         create.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        var properties = ["sealnote": "apple-v1"]
+        if isDefault { properties["sealnoteDefault"] = "apple-v1" }
         create.httpBody = try JSONSerialization.data(withJSONObject: [
             "name": name, "mimeType": "application/vnd.google-apps.folder",
-            "appProperties": ["sealnote": "apple-v1"]
+            "appProperties": properties
         ])
         let (data, _) = try await request(create)
         return try Foundation.JSONDecoder().decode(DriveFile.self, from: data)

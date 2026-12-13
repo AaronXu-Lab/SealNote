@@ -10,7 +10,8 @@
 		000000000000000620000000 /* MarkdownView in Frameworks */ = {isa = PBXBuildFile; productRef = 000000000000000610000000 /* MarkdownView */; };
 		000000000000000630000000 /* MarkdownView in Frameworks */ = {isa = PBXBuildFile; productRef = 000000000000000610000000 /* MarkdownView */; };
 		000000000000000631000000 /* GoogleSignIn in Frameworks */ = {isa = PBXBuildFile; productRef = 000000000000000612000000 /* GoogleSignIn */; };
-		000000000000000632000000 /* GoogleSignIn in Frameworks */ = {isa = PBXBuildFile; productRef = 000000000000000612000000 /* GoogleSignIn */; };
+		000000000000000633000000 /* AppAuth in Frameworks */ = {isa = PBXBuildFile; productRef = 000000000000000613000000 /* AppAuth */; };
+		000000000000000634000000 /* GTMAppAuth in Frameworks */ = {isa = PBXBuildFile; productRef = 000000000000000614000000 /* GTMAppAuth */; };
 		000000000000000640000000 /* CLIProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000124 /* CLIProtocol.swift */; };
 		000000000000000641000000 /* CLIProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000124 /* CLIProtocol.swift */; };
 		000000000000000642000000 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000125 /* main.swift */; };
@@ -163,7 +164,8 @@
 			files = (
 				A03000000000000000000001 /* AaronUI in Frameworks */,
 				000000000000000620000000 /* MarkdownView in Frameworks */,
-				000000000000000632000000 /* GoogleSignIn in Frameworks */,
+				000000000000000633000000 /* AppAuth in Frameworks */,
+				000000000000000634000000 /* GTMAppAuth in Frameworks */,
 			);
 		};
 		000000000000000730000000 /* Frameworks */ = {
@@ -291,7 +293,8 @@
 			packageProductDependencies = (
 				B886DBD4306938A000C092B6 /* AaronUI */,
 				000000000000000610000000 /* MarkdownView */,
-				000000000000000612000000 /* GoogleSignIn */,
+				000000000000000613000000 /* AppAuth */,
+				000000000000000614000000 /* GTMAppAuth */,
 			);
 			productName = SealNoteMac;
 			productReference = 000000000000000000000122 /* Seal Note.app */;
@@ -371,6 +374,8 @@
 			mainGroup = 000000000000000000000001;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
+				000000000000000604000000 /* XCRemoteSwiftPackageReference "GTMAppAuth" */,
+				000000000000000603000000 /* XCRemoteSwiftPackageReference "AppAuth-iOS" */,
 				000000000000000600000000 /* XCRemoteSwiftPackageReference "MarkdownView" */,
 				000000000000000602000000 /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */,
 				B886DBD3306938A000C092B6 /* XCRemoteSwiftPackageReference "AaronUI-SwiftUI" */,
@@ -667,8 +672,8 @@
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				REGISTER_APP_GROUPS = YES;
 				SDKROOT = auto;
-				SEALNOTE_GOOGLE_CLIENT_ID = "";
-				SEALNOTE_GOOGLE_REVERSED_CLIENT_ID = "$(PRODUCT_BUNDLE_IDENTIFIER).google-drive-unconfigured";
+				SEALNOTE_GOOGLE_CLIENT_ID = "847662200535-9mu710ofelivrr8kgafe6gobq0ib1781.apps.googleusercontent.com";
+				SEALNOTE_GOOGLE_REVERSED_CLIENT_ID = "com.googleusercontent.apps.847662200535-9mu710ofelivrr8kgafe6gobq0ib1781";
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
@@ -721,8 +726,8 @@
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				REGISTER_APP_GROUPS = YES;
 				SDKROOT = auto;
-				SEALNOTE_GOOGLE_CLIENT_ID = "";
-				SEALNOTE_GOOGLE_REVERSED_CLIENT_ID = "$(PRODUCT_BUNDLE_IDENTIFIER).google-drive-unconfigured";
+				SEALNOTE_GOOGLE_CLIENT_ID = "847662200535-9mu710ofelivrr8kgafe6gobq0ib1781.apps.googleusercontent.com";
+				SEALNOTE_GOOGLE_REVERSED_CLIENT_ID = "com.googleusercontent.apps.847662200535-9mu710ofelivrr8kgafe6gobq0ib1781";
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
@@ -801,8 +806,8 @@
 				PRODUCT_NAME = "Seal Note";
 				REGISTER_APP_GROUPS = YES;
 				SDKROOT = macosx;
-				SEALNOTE_GOOGLE_CLIENT_ID = "";
-				SEALNOTE_GOOGLE_REVERSED_CLIENT_ID = "$(PRODUCT_BUNDLE_IDENTIFIER).google-drive-unconfigured";
+				SEALNOTE_GOOGLE_CLIENT_ID = "847662200535-kmpv2fngnfq7t7qtif0gju6b3bnidf0v.apps.googleusercontent.com";
+				SEALNOTE_GOOGLE_REVERSED_CLIENT_ID = "com.googleusercontent.apps.847662200535-kmpv2fngnfq7t7qtif0gju6b3bnidf0v";
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SUPPORTED_PLATFORMS = macosx;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
@@ -836,8 +841,8 @@
 				PRODUCT_NAME = "Seal Note";
 				REGISTER_APP_GROUPS = YES;
 				SDKROOT = macosx;
-				SEALNOTE_GOOGLE_CLIENT_ID = "";
-				SEALNOTE_GOOGLE_REVERSED_CLIENT_ID = "$(PRODUCT_BUNDLE_IDENTIFIER).google-drive-unconfigured";
+				SEALNOTE_GOOGLE_CLIENT_ID = "847662200535-kmpv2fngnfq7t7qtif0gju6b3bnidf0v.apps.googleusercontent.com";
+				SEALNOTE_GOOGLE_REVERSED_CLIENT_ID = "com.googleusercontent.apps.847662200535-kmpv2fngnfq7t7qtif0gju6b3bnidf0v";
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SUPPORTED_PLATFORMS = macosx;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
@@ -1014,12 +1019,28 @@
 				version = 10.1.0;
 			};
 		};
+		000000000000000603000000 /* XCRemoteSwiftPackageReference "AppAuth-iOS" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/openid/AppAuth-iOS.git";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 3.1.0;
+			};
+		};
+		000000000000000604000000 /* XCRemoteSwiftPackageReference "GTMAppAuth" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/google/GTMAppAuth.git";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 6.0.0;
+			};
+		};
 		B886DBD3306938A000C092B6 /* XCRemoteSwiftPackageReference "AaronUI-SwiftUI" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/AaronXu-Lab/AaronUI-SwiftUI.git";
 			requirement = {
 				kind = exactVersion;
-				version = 1.5.0;
+				version = 1.5.3;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */
@@ -1034,6 +1055,16 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 000000000000000602000000 /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */;
 			productName = GoogleSignIn;
+		};
+		000000000000000613000000 /* AppAuth */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 000000000000000603000000 /* XCRemoteSwiftPackageReference "AppAuth-iOS" */;
+			productName = AppAuth;
+		};
+		000000000000000614000000 /* GTMAppAuth */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 000000000000000604000000 /* XCRemoteSwiftPackageReference "GTMAppAuth" */;
+			productName = GTMAppAuth;
 		};
 		B886DBD4306938A000C092B6 /* AaronUI */ = {
 			isa = XCSwiftPackageProductDependency;

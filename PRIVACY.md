@@ -17,7 +17,9 @@ Seal Note 不要求注册账户，不包含广告、用户追踪或第三方分�
 
 ## 存储、同步与加密
 
-笔记优先保存在你的 Apple iCloud Drive 容器中，以便在登录同一 Apple Account 的设备间同步；首次选择存储时 iCloud 不可用会使用本地存储。iOS / iPadOS 会固定所选存储根；已固定 iCloud 时，临时本地回退会标记存储不一致，不会另建独立保险库。iCloud 数据由 Apple 按照 Apple 的条款和隐私政策处理，开发者无法访问你的 iCloud Drive 内容。
+你可以使用自选文件夹、iCloud 云盘或 Google Drive。每个位置有独立的笔记库，应用不会自动把其他库的笔记复制到 Google Drive。iCloud 数据由 Apple 按照 Apple 的条款和隐私政策处理，开发者无法访问你的 iCloud Drive 内容。
+
+如果你选择 Google Drive，Seal Note 会请求访问通过应用创建或授权的文件（`drive.file`），并将所选笔记库的快照同步到你的 Google Drive。登录凭据保存在设备钥匙串中。你可以在 Google 账号中撤销访问权限，撤销不会删除已上传的文件。
 
 使用加密笔记时，笔记正文会在设备端使用 AES-GCM 加密后再写入存储。用于文件识别和同步的部分元数据（例如笔记标识符、标题、文件名和时间戳）不会加密。明文笔记不会加密。
 
@@ -25,13 +27,13 @@ iOS / iPadOS 的密钥材料保存在本机 Keychain，不随 iCloud 同步；ma
 
 ## 数据保留与删除
 
-数据会一直保留在你的设备或 iCloud Drive 中，直到你在应用内删除、清空废纸篓，或通过 Finder/iCloud Drive 删除相关文件。你也可以在系统设置中停用 Seal Note 的 iCloud 权限，或关闭 iCloud Drive 同步。卸载应用可能不会自动删除已保存在 iCloud Drive 中的文件。
+数据保存在你选择的位置。Google Drive 同步会在设备上保留离线缓存，卸载应用不会删除云端文件。你也可以在系统设置中停用 Seal Note 的 iCloud 权限，或关闭 iCloud Drive 同步。卸载应用可能不会自动删除已保存在 iCloud Drive 中的文件。
 
 维护日志默认关闭，并仅保存在本机。你可以随时关闭日志记录，并在应用显示的日志文件夹中删除日志文件。只有当你主动导出并分享日志时，接收方才能获得该文件。
 
 ## 第三方与数据披露
 
-除用于文件同步的 Apple iCloud 服务外，Seal Note 不会将上述数据发送给开发者或第三方。若法律要求披露信息，开发者只能披露其实际持有的信息；由于开发者无法访问你的设备或 iCloud Drive 内容，通常没有可供披露的笔记数据。
+除你选择的 iCloud 或 Google Drive 同步服务外，Seal Note 不会将上述数据发送给开发者或第三方。若法律要求披露信息，开发者只能披露其实际持有的信息；由于开发者无法访问你的设备或 iCloud Drive 内容，通常没有可供披露的笔记数据。
 
 ## 可选命令行访问
 
@@ -61,13 +63,15 @@ Seal Note does not require an account and contains no advertising, user tracking
 
 Your notes, note metadata, settings, window state, shortcuts, and user-managed encryption key file or local key reference are processed on your device to provide the app's features. Optional maintenance logs are disabled by default, remain on your device, and record operational metadata only—not note content or encryption keys.
 
-Notes are stored in your Apple iCloud Drive container when available so they can sync between devices signed in to the same Apple Account; local storage is selected if iCloud is unavailable at first setup. iOS / iPadOS pins the selected storage root; temporary local fallback from a pinned iCloud vault is marked as a mismatch and does not establish a separate vault. Apple processes iCloud data under its own terms and privacy policy, and the developer cannot access your iCloud Drive content. Encrypted-note bodies are encrypted on device using AES-GCM before storage. Metadata needed for file identification and synchronization, such as note identifiers, titles, filenames, and timestamps, is not encrypted. Plain notes are not encrypted.
+You can choose a folder, iCloud Drive, or Google Drive. Each location has its own library. Seal Note does not automatically copy notes from other libraries to Google Drive. Apple processes iCloud data under its own terms and privacy policy, and the developer cannot access your iCloud Drive content. Encrypted-note bodies are encrypted on device using AES-GCM before storage. Metadata needed for file identification and synchronization, such as note identifiers, titles, filenames, and timestamps, is not encrypted. Plain notes are not encrypted.
+
+If you choose Google Drive, Seal Note requests access to files created or authorized through the app (`drive.file`) and syncs snapshots of the selected library to your Google Drive. Login credentials are stored in the device keychain. Revoking access in your Google Account does not delete uploaded files.
 
 iOS / iPadOS stores key material in local Keychain without iCloud synchronization. macOS retains a security-scoped bookmark to the selected `.snkey` file and reads that file when needed, without copying key material into Keychain. Back up your key: the developer cannot recover a lost key. Mobile encryption controls are currently paused; manage existing encrypted notes on macOS.
 
-Data remains on your device or in iCloud Drive until you delete it in the app, empty the trash, or remove the files through Finder or iCloud Drive. You can disable Seal Note's iCloud access or iCloud Drive syncing in system settings. Uninstalling the app may not remove files stored in iCloud Drive. You can disable maintenance logging at any time and delete its local log file from the folder shown by the app. A third party receives a log only if you intentionally export and share it.
+Data stays in the locations you choose. Google Drive sync keeps an offline cache on your device. Uninstalling the app does not remove files from Google Drive. You can disable Seal Note's iCloud access or iCloud Drive syncing in system settings. Uninstalling the app may not remove files stored in iCloud Drive. You can disable maintenance logging at any time and delete its local log file from the folder shown by the app. A third party receives a log only if you intentionally export and share it.
 
-Other than Apple iCloud for file synchronization, Seal Note does not transmit this data to the developer or third parties. Seal Note does not knowingly collect children's personal information. If the app's data practices change, this policy and its effective date will be updated.
+Except for syncing with iCloud or Google Drive when you choose them, Seal Note does not transmit this data to the developer or third parties. Seal Note does not knowingly collect children's personal information. If the app's data practices change, this policy and its effective date will be updated.
 
 The macOS app includes an optional local command-line interface that is disabled by default. Once explicitly enabled in Settings, the signed `sealnote` helper communicates with the running app over an authenticated `127.0.0.1` connection. It does not directly access vault files or encryption keys and does not send note content to the developer. Encrypted-note titles, identifiers, counts, and bodies are hidden from the CLI, which cannot create or modify encrypted notes. Session credentials rotate whenever the app starts and are revoked when CLI access is disabled or the app exits.
 
