@@ -14,7 +14,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", choices=["local", "github"])
     parser.add_argument("--path", default="../AaronUI-SwiftUI", help="Local package path relative to SealNote's root")
-    parser.add_argument("--version", default="1.5.0", help="Exact GitHub version (default: %(default)s)")
+    parser.add_argument("--version", default="1.5.3", help="Exact GitHub version (default: %(default)s)")
     args = parser.parse_args()
     if args.source == "local":
         package = (ROOT / args.path).resolve()

@@ -129,7 +129,7 @@ struct MacSettingsView: View {
             macPanel("菜单栏") {
                 toggleRow("启动时打开菜单栏应用", systemImage: "menubar.rectangle", isOn: launchAtLoginBinding)
 
-                AUIItem("最近笔记数量", leading: .icon("list.number")) {
+                AUIListRow("最近笔记数量", leading: .icon("list.number")) {
                     AUISegmented(selection: recentNotesLimitBinding, items: SettingsStore.macRecentNotesLimitOptions.map { AUISegmentItem(String($0), value: $0) }, size: .sm)
                     .accessibilityLabel("最近笔记数量")
                 }
@@ -146,8 +146,14 @@ struct MacSettingsView: View {
                 StorageLocationSettings()
             }
 
+            if vaultStore.enabledDestinations.count > 1 && vaultStore.pendingLocation == nil {
+                macPanel("默认保存位置") {
+                    DefaultStorageLocationRow()
+                }
+            }
+
             macPanel("主题") {
-                AUIItem("主题色", leading: .icon("paintpalette")) {
+                AUIListRow("主题色", leading: .icon("paintpalette")) {
                     AUISegmented(selection: $settings.appTheme, items: AppTheme.allCases.map { AUISegmentItem($0.title, value: $0) }, size: .sm)
                     .accessibilityLabel("主题色")
                 }
@@ -159,7 +165,7 @@ struct MacSettingsView: View {
         panelStack {
             let keyStatus = vaultStore.macKeyStatus
             macPanel("密钥状态") {
-                AUIItem(
+                AUIListRow(
                     keyStatusTitle(keyStatus),
                     description: keyManagementSubtitle(for: keyStatus),
                     leading: .icon(keyManagementIcon(for: keyStatus))
@@ -176,7 +182,7 @@ struct MacSettingsView: View {
                     isOn: cliAccessBinding
                 )
 
-                AUIItem("安装命令", description: cliInstallCommand, leading: .icon("arrow.down.to.line"), trailingType: .button) {
+                AUIListRow("安装命令", description: cliInstallCommand, leading: .icon("arrow.down.to.line"), trailingType: .buttons) {
                     AUIButton("复制安装命令", systemImage: "doc.on.doc", iconOnly: true, variant: .ghost) {
                         copyToPasteboard(cliInstallCommand)
                     }
@@ -232,7 +238,7 @@ struct MacSettingsView: View {
             }
 
             macPanel("组件") {
-                AUIItem("查看组件", leading: .icon("square.grid.2x2")) {
+                AUIListRow("查看组件", leading: .icon("square.grid.2x2")) {
                     AUIButton("打开组件目录", systemImage: "arrow.up.right", iconOnly: true, variant: .ghost) {
                         MacMenuBarController.shared.openComponentCatalogWindow()
                     }
@@ -241,7 +247,7 @@ struct MacSettingsView: View {
             }
 
             macPanel("维护日志") {
-                AUIItem("开启日志记录", description: "记录保存、索引等元数据；不记录正文或密钥。", leading: .icon("doc.text.magnifyingglass"), trailingType: settings.maintenanceLoggingEnabled ? .buttons : .button) {
+                AUIListRow("开启日志记录", description: "记录保存、索引等元数据；不记录正文或密钥。", leading: .icon("doc.text.magnifyingglass"), trailingType: .buttons) {
                     if settings.maintenanceLoggingEnabled {
                         HStack(spacing: DS.s2) {
                             AUIButton("打开日志文件夹", systemImage: "folder", iconOnly: true, variant: .ghost) {
@@ -254,7 +260,7 @@ struct MacSettingsView: View {
                             }
                         }
                     } else {
-                        AUIButton("开启", variant: .light) {
+                        neutralLightButton("开启") {
                             settings.maintenanceLoggingEnabled = true
                         }
                     }
@@ -265,7 +271,6 @@ struct MacSettingsView: View {
                 HStack(spacing: 0) {
                     Link(destination: privacyPolicyURL) {
                         Text("隐私政策")
-                            .foregroundStyle(AUIColor.primary)
                     }
                     Text(" · ")
                         .foregroundStyle(DS.textSubtle)
@@ -281,7 +286,7 @@ struct MacSettingsView: View {
                 #endif
             }
             .buttonStyle(.plain)
-            .foregroundStyle(AUIColor.primary)
+            .foregroundStyle(AUIColor.accent)
             .font(DS.caption())
             .frame(maxWidth: .infinity, alignment: .center)
             .listRowSeparator(.hidden)
@@ -312,7 +317,7 @@ struct MacSettingsView: View {
     private var editorTab: some View {
         panelStack {
             macPanel("编辑体验") {
-                AUIItem("编辑字号", leading: .icon("textformat.size"), trailingType: .dropdown) {
+                AUIListRow("编辑字号", leading: .icon("textformat.size"), trailingType: .dropdown) {
                     Picker("编辑字号", selection: $settings.editorFontSize) {
                         ForEach(12...18, id: \.self) { value in
                             Text(String(value)).tag(Double(value))
@@ -323,7 +328,7 @@ struct MacSettingsView: View {
                     .fixedSize()
                 }
 
-                AUIItem("行高", leading: .icon("line.3.horizontal.decrease"), trailingType: .dropdown) {
+                AUIListRow("行高", leading: .icon("line.3.horizontal.decrease"), trailingType: .dropdown) {
                     Picker("行高", selection: $settings.editorLineHeightMultiple) {
                         let options = (12...18).map { Double($0) / 10 }
                         // Preserve older slider values until the user chooses a new preset.
@@ -475,12 +480,10 @@ struct MacSettingsView: View {
         case .noReference:
             if vaultStore.encryptedEntryCount > 0 {
                 HStack(spacing: DS.s2) {
-                    Button("加载已有密钥") {
+                    neutralLightButton("加载已有密钥") {
                         loadKey()
                     }
-                    .buttonStyle(AUIButtonStyle(variant: .fill))
                     .controlSize(.regular)
-                    .tint(DS.primary)
 
                     Button("创建新密钥") {
                         createNewKey()
@@ -490,12 +493,10 @@ struct MacSettingsView: View {
                 }
             } else {
                 HStack(spacing: DS.s2) {
-                    Button("创建新密钥") {
+                    neutralLightButton("创建新密钥") {
                         createNewKey()
                     }
-                    .buttonStyle(AUIButtonStyle(variant: .fill))
                     .controlSize(.regular)
-                    .tint(DS.primary)
 
                     Button("加载已有密钥") {
                         loadKey()
@@ -528,12 +529,10 @@ struct MacSettingsView: View {
             .help("密钥操作")
         case .invalid:
             HStack(spacing: DS.s2) {
-                Button("重新定位密钥") {
+                neutralLightButton("重新定位密钥") {
                     loadKey()
                 }
-                .buttonStyle(AUIButtonStyle(variant: .fill))
                 .controlSize(.regular)
-                .tint(DS.primary)
 
                 Button("移除引用", role: .destructive) {
                     unloadKey()
@@ -644,17 +643,24 @@ struct MacSettingsView: View {
         MacSettingsPage(content: content)
     }
 
+    private func neutralLightButton(_ title: LocalizedStringKey, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).foregroundStyle(AUIColor.onSurface)
+        }
+        .buttonStyle(AUIButtonStyle(variant: .light))
+    }
+
     private func macPanel<Content: View>(
         _ title: String,
         @ViewBuilder content: @escaping () -> Content
     ) -> some View {
-        AUIItemSectionGroup {
+        AUIListSection {
             content()
         }
     }
 
     private func toggleRow(_ title: String, subtitle: String? = nil, systemImage: String? = nil, isOn: Binding<Bool>) -> some View {
-        AUIItem(
+        AUIListRow(
             title,
             description: subtitle,
             leading: .icon(systemImage ?? (isOn.wrappedValue ? "checkmark.circle.fill" : "circle"))
@@ -667,7 +673,7 @@ struct MacSettingsView: View {
     }
 
     private func shortcutRow(title: String, value: String, isRecording: Bool, onRecord: @escaping () -> Void) -> some View {
-        AUIItem(title, leading: .icon("keyboard"), trailingType: .button) {
+        AUIListRow(title, leading: .icon("keyboard"), trailingType: .buttons) {
             AUIButton(isRecording ? "正在录制…" : value, variant: .outline, action: onRecord)
                 .monospacedDigit()
                 .accessibilityLabel("录制\(title)快捷键，当前\(value)")
@@ -966,7 +972,7 @@ private struct MacSettingsPage<Content: View>: View {
         List {
             content()
         }
-        .auiItemListStyle()
+        .auiListStyle()
         .scrollContentBackground(.hidden)
         .padding(.top, DS.s6)
         .padding(.horizontal, DS.s3)

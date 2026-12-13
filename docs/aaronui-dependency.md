@@ -1,11 +1,11 @@
 # AaronUI 依赖
 
-SealNote 和 SealNoteMac 通过 Swift Package Manager 共用 [AaronUI-SwiftUI](https://github.com/AaronXu-Lab/AaronUI-SwiftUI.git)，精确锁定 1.5.0。正常构建无需本地组件库。
+SealNote 和 SealNoteMac 通过 Swift Package Manager 共用 [AaronUI-SwiftUI](https://github.com/AaronXu-Lab/AaronUI-SwiftUI.git)，精确锁定 1.5.3（`1756ecfafb8bf86c3bc7d428544aa577da075f8a`）。正常构建无需本地组件库。
 
 升级时，在项目根目录将下方版本号替换为已发布的标签，再解析依赖。
 
 ```sh
-python3 script/aaronui_dependency.py github --version 1.5.0
+python3 script/aaronui_dependency.py github --version 1.5.3
 DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer \
   xcodebuild -resolvePackageDependencies -project SealNote.xcodeproj -scheme SealNote
 ```

@@ -1,17 +1,19 @@
 # macOS AaronUI 接入
 
-iOS 和 macOS 共用 GitHub 上的 AaronUI，精确锁定 1.5.0。见[依赖说明](aaronui-dependency.md)。
+iOS 和 macOS 共用 GitHub 上的 AaronUI，精确锁定 1.5.3。见[依赖说明](aaronui-dependency.md)。
+
+存储位置使用 `AUIListRow`。左侧复选框独立绑定启用状态，目录和不可用原因放在描述中，右侧使用小号 Light 按钮。默认保存位置仅在多个库可用时显示。
 
 ## 已替换
 
 - SWStatusBadge → AUIBadge；警示状态保留明确文字／图标，库没有独立的 warning Badge 颜色。
-- SWSectionPanel → AUIItemSurface / AUIItemSectionGroup；分组线由库提供，删除 macOS SWRowDivider。
-- SWSettingsRow → AUIItem。
+- SWSectionPanel → AUIItemSurface / AUIListSection；分组线由库提供，删除 macOS SWRowDivider。
+- SWSettingsRow → AUIListRow。
 - SWEmptyState → AUIEmptyState。
 - SWFilterChip → AUIButton，保留选中状态和标签过滤行为。
 - 设置页分段 Picker、Switch、Slider → AUISegmented、AUISwitchToggleStyle、AUISlider。
 - 设置页普通按钮、列表行操作按钮、搜索清空／关闭按钮、介绍页关闭按钮与复选框接入库组件或样式。
-- 全部笔记和回收站的业务行保留元信息／操作组合，视觉布局和表面由 AUIItem / AUIItemSurface 提供；全部笔记的悬停操作由 AUIItem.trailingHover 提供。
+- 全部笔记和回收站的业务行保留元信息／操作组合，视觉布局和表面由 AUIListRow / AUIItemSurface 提供；全部笔记的悬停操作由 AUIListRow.trailingHover 提供。
 
 被替代的手绘 macOS 实现已删除；iOS 仍有调用的 SW 封装限制在 `#if os(iOS)` 内。无调用的 SWShimmer、SWPageHeader、SWFilterChip 和 SWFilterChipLabel 已删除。组件目录删除旧 SW 条目和预览，以及已经迁移的 Picker、Slider、Toggle 条目和预览，没有新增 AaronUI 展示目录。
 

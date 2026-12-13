@@ -48,9 +48,9 @@ struct SWSectionPanel<Content: View>: View {
     var body: some View {
         Group {
             if let title {
-                AUIItemSectionGroup(title) { content() }
+                AUIListSection(title) { content() }
             } else {
-                AUIItemSectionGroup { content() }
+                AUIListSection { content() }
             }
             if let footer {
                 Text(footer).auiText(.caption).foregroundStyle(AUIColor.onSurfaceMuted)
@@ -93,7 +93,7 @@ struct SWPanelStack<Content: View>: View {
             List {
                 content()
             }
-            .auiItemListStyle()
+            .auiListStyle()
             .contentMargins(.top, topPadding, for: .scrollContent)
             .contentMargins(.bottom, bottomPadding, for: .scrollContent)
             .scrollContentBackground(.hidden)
@@ -134,7 +134,7 @@ struct SWSettingsRow<Trailing: View>: View {
     }
 
     var body: some View {
-        AUIItem(title, description: subtitle, leading: .icon(systemImage)) {
+        AUIListRow(title, description: subtitle, leading: .icon(systemImage)) {
             trailing()
         }
     }

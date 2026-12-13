@@ -1,6 +1,8 @@
 # iOS / iPadOS AaronUI 组件替换清单
 
-iOS 和 macOS 共用 GitHub 上的 AaronUI，精确锁定 1.5.0。见[依赖说明](aaronui-dependency.md)。本清单覆盖 iOS / iPadOS 26 及以上版本。
+iOS 和 macOS 共用 GitHub 上的 AaronUI，精确锁定 1.5.3。见[依赖说明](aaronui-dependency.md)。本清单覆盖 iOS / iPadOS 26 及以上版本。
+
+存储位置使用 `AUIListRow`。左侧复选框独立绑定启用状态，目录和不可用原因放在描述中，右侧使用小号 Light 按钮。默认保存位置仅在多个库可用时显示。
 
 ## 0.3.0 升级检查（2026-10-07）
 
@@ -21,8 +23,8 @@ iOS 和 macOS 共用 GitHub 上的 AaronUI，精确锁定 1.5.0。见[依赖说�
 | 布尔设置 | `AUISwitchToggleStyle` | 双列布局、自动命名、隐私保护、维护日志及暂未开放的加密／标签设置 |
 | 单项选择 | `AUIRadio` | 主题色、应用图标；图标变更仍先确认 |
 | 笔记多选控件 | `AUICheckboxToggleStyle` | 普通笔记卡片的多选状态（批量操作目前未开放） |
-| 设置项、信息行 | `AUIItem` | 设置各子页面、密钥状态、同步错误提示 |
-| 设置分组及分隔线 | `AUIItemSectionGroup` | `SWSectionPanel` 的 iOS 实现；库负责行分隔 |
+| 设置项、信息行 | `AUIListRow` | 设置各子页面、密钥状态、同步错误提示 |
+| 设置分组及分隔线 | `AUIListSection` | `SWSectionPanel` 的 iOS 实现；库负责行分隔 |
 | 卡片表面 | `AUIItemSurface` | 普通笔记、加密占位、回收站、同步提示、加载占位 |
 | 状态徽标 | `AUIBadge` | `SWStatusBadge` 的 iOS 实现；成功使用 green，错误使用 red，中性／警示使用 primary 并保留文字和图标 |
 | 空状态、错误状态 | `AUIEmptyState` | 首页、回收站、独立笔记窗口、未选择笔记 |
@@ -38,7 +40,7 @@ iOS 和 macOS 共用 GitHub 上的 AaronUI，精确锁定 1.5.0。见[依赖说�
 | 组件 | 位置 | 保留原因 |
 | --- | --- | --- |
 | Markdown 正文编辑器、语法高亮及预览 | `NoteEditorContentView.swift`、`MarkdownHighlighter.swift`、`NoteCardView.swift` | `AUIInputArea` 是普通多行输入，不提供富文本高亮、光标／选区、格式操作、中文输入处理及现有编辑会话接口。卡片表面已替换，正文渲染保留。 |
-| 字号与行高滑块 | `SettingsView.swift` | 初次迁移时 0.1.1 没有 Slider；0.3.0 已提供 AUISlider，本次依赖升级保留现有系统滑块、范围、步进和数值绑定，外层行使用 AUIItem。 |
+| 字号与行高滑块 | `SettingsView.swift` | 初次迁移时 0.1.1 没有 Slider；0.3.0 已提供 AUISlider，本次依赖升级保留现有系统滑块、范围、步进和数值绑定，外层行使用 AUIListRow。 |
 | 系统导航栈、返回按钮、导航工具栏容器 | 首页、设置和编辑器 | `AUITopbar` 是布局组件，不负责导航历史、系统返回手势、工具栏溢出或窗口命令。可替换的工具栏按钮已使用库样式。 |
 | 系统菜单、上下文菜单及滑动操作 | 笔记卡片、编辑器、回收站 | AaronUI 的 `Menu.swift` 明确将弹出菜单映射为原生 `Menu` / `Button` / `Section`；`AUIMenuPanel` 只适用于内联面板。库没有 swipe actions 替代品。菜单触发按钮已接入库样式。 |
 | 笔记编辑 Sheet、iPad 全屏切换和独立窗口 | `HomeView.swift`、`NoteEditorView.swift`、`IPadNoteWindow.swift` | `auiSheet` 自带顶部栏、滚动容器和预设 detents，不支持当前编辑器焦点、交互关闭限制、大小切换及窗口移交协议。保留容器及 EditorSession 生命周期。 |

@@ -92,7 +92,7 @@ struct SettingsView: View {
     private var keyOverview: some View {
         NavigationLink(value: SettingsRoute.key) {
             AUIItemSurface(size: .sm) {
-                AUIItem("密钥未加载", description: "\(vaultStore.lockedNoteCount) 条加密笔记", leading: .icon("lock.fill")) {
+                AUIListRow("密钥未加载", description: "\(vaultStore.lockedNoteCount) 条加密笔记", leading: .icon("lock.fill")) {
                 }
             }
         }
