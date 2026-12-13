@@ -76,8 +76,17 @@ struct DateFormatters {
     }
 
     #if os(iOS)
-    /// Mobile absolute timestamps include the date only outside today, and the year only across years.
     static func formatMobileAbsoluteTime(
+        _ date: Date,
+        relativeTo now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> String {
+        formatAbsoluteTime(date, relativeTo: now, calendar: calendar)
+    }
+    #endif
+
+    /// DS Gallery · Time Display · Absolute Time with precision to the minute.
+    static func formatAbsoluteTime(
         _ date: Date,
         relativeTo now: Date = Date(),
         calendar: Calendar = .current
@@ -96,7 +105,6 @@ struct DateFormatters {
         }
         return formatter.string(from: date)
     }
-    #endif
 
     static func parseISO8601(_ string: String) -> Date? {
         iso8601.date(from: string)
