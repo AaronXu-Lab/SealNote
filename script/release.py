@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Deterministic signed macOS releases. See docs/releasing.md."""
+"""Publish stable macOS releases. See docs/releasing.md."""
 import argparse
 import json
 from pathlib import Path
@@ -45,7 +45,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=['minor', 'resume'])
     parser.add_argument('--dry-run', action='store_true', help='Show version and checks without writes or network calls')
-    parser.add_argument('--unsigned', action='store_true', help='Publish an unsigned DMG as a prerelease')
+    parser.add_argument('--unsigned', action='store_true', help='Publish a stable release without Developer ID signing or notarization')
     args = parser.parse_args()
     package = ['bash', 'script/package_macos.sh'] + (['--unsigned'] if args.unsigned else [])
     source = (ROOT / PROJECT).read_text()
@@ -95,12 +95,17 @@ def main():
     checksums = dmg.parent / 'SHA256SUMS.txt'
     previous = run('git', 'describe', '--tags', '--abbrev=0', 'HEAD^', capture=True).strip()
     commits = run('git', 'log', '--format=- %s (%h)', f'{previous}..HEAD', capture=True)
-    distribution = ('非正式预发布：macOS 通用 DMG 未经 Developer ID 签名与 Apple 公证，首次打开可能被 Gatekeeper 拦截。仅供测试。' if args.unsigned else 'macOS 通用 DMG 已通过 Developer ID 签名、Apple 公证与 Gatekeeper 验证。')
-    notes = f'## Seal Note {version}\n\n版本：{version} · Build：{build}\n\n{distribution} 支持 Apple Silicon + Intel。校验值见 SHA256SUMS.txt。\n\n### 提交记录\n\n{commits}'
+    changes = run('git', 'log', '--reverse', '--no-merges', '--format=%s',
+                  '--grep=^feat: ', '--grep=^fix: ', f'{previous}..HEAD', capture=True)
+    highlights = '\n'.join('- ' + title.split(': ', 1)[1] for title in changes.splitlines()
+                           if title.startswith(('feat: ', 'fix: ')))
+    summary = f'### 本次更新\n\n{highlights}\n\n' if highlights else ''
+    distribution = ('macOS 通用 DMG 未经 Developer ID 签名与 Apple 公证，首次打开可能被 Gatekeeper 拦截。' if args.unsigned else 'macOS 通用 DMG 已通过 Developer ID 签名、Apple 公证与 Gatekeeper 验证。')
+    notes = f'## Seal Note {version}\n\n版本：{version} · Build：{build}\n\n{summary}### 安装说明\n\n{distribution} 支持 Apple Silicon + Intel。校验值见 SHA256SUMS.txt。\n\n### 提交记录\n\n{commits}'
     subprocess.run(['gh', 'release', 'create', tag, str(dmg), str(checksums), '--verify-tag', '--title',
-                    f'Seal Note {tag}', '--notes-file', '-'] + (['--prerelease'] if args.unsigned else []), cwd=ROOT,
+                    f'Seal Note {tag}', '--notes-file', '-', '--latest'], cwd=ROOT,
                    input=notes, text=True, check=True)
-    run('gh', 'release', 'view', tag, '--json', 'url,isDraft,tagName')
+    run('gh', 'release', 'view', tag, '--json', 'url,isDraft,isPrerelease,tagName')
 
 
 if __name__ == '__main__':

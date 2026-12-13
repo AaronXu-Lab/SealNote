@@ -27,7 +27,7 @@ python3 script/release.py resume
 
 `resume` 不再次增加版本；会确认已有 tag 指向当前提交，重试推送，并跳过已发布的 Release。若已有同名草稿则停止，交由人工检查。若中断发生在提交之前，先检查并提交版本修改（提交标题按上述格式），再 resume；不要直接再次 minor。
 
-## 无证书的非正式版本
+## 无证书的正式 GitHub Release
 
 ```bash
 python3 script/release.py minor --unsigned
@@ -35,4 +35,4 @@ python3 script/release.py minor --unsigned
 python3 script/release.py resume --unsigned
 ```
 
-此模式不需要 Developer ID 或公证凭据，构建未签名、未公证的 universal DMG，校验镜像并上传 SHA256，标为 GitHub prerelease，发布说明注明 Gatekeeper 限制。不会覆盖正式 Latest。首次打开可能被 macOS 拦截；确认来源可信后可在系统设置的“隐私与安全性”中允许打开。
+此模式不需要 Developer ID 或公证凭据，构建未签名、未公证的 universal DMG，校验镜像并上传 SHA256，发布为 GitHub Latest，发布说明保留 Gatekeeper 提示。脚本从上一标签之后以 `feat: ` 或 `fix: ` 开头的提交标题提取本次更新，并列出完整提交记录。首次打开可能被 macOS 拦截；确认来源可信后可在系统设置的“隐私与安全性”中允许打开。
