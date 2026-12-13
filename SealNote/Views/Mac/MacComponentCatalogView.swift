@@ -52,8 +52,6 @@ struct MacComponentCatalogView: View {
     ]
 
     private static let customComponents: [ComponentEntry] = [
-        ComponentEntry(name: "AllNotesListRow", description: "全部笔记窗口的自定义列表项。", source: "Views/Mac/AllNotesWindow.swift", kind: .custom),
-        ComponentEntry(name: "TrashListRow", description: "回收站窗口的自定义列表项。", source: "Views/Mac/TrashWindow.swift", kind: .custom),
     ]
 
     var body: some View {
@@ -514,32 +512,9 @@ private struct MacComponentPreviewView: View {
         case "AllNotesView":
             AllNotesView()
                 .frame(width: 660, height: 560)
-        case "AllNotesListRow":
-            AllNotesListRow(
-                title: "Seal Note 迭代记录",
-                subtitle: "组件详情展示真实的全部笔记列表项",
-                isLocked: false,
-                timeText: "刚刚",
-                onOpen: {}
-            ) {
-                Button("重命名") {}
-                Button("删除", role: .destructive) {}
-            }
-            .frame(width: 520)
         case "TrashView":
             TrashView()
                 .frame(width: 660, height: 560)
-        case "TrashListRow":
-            TrashListRow(
-                title: "已删除的加密笔记",
-                subtitle: "昨天删除 · 29 天后永久删除"
-            ) {
-                HStack(spacing: DS.s2) {
-                    AUIBadge("加密", systemImage: "lock.fill", size: .sm, variant: .light, color: .primary)
-                    AUIBadge("29 天", systemImage: "clock", size: .sm, variant: .light, color: .primary)
-                }
-            }
-            .frame(width: 520)
         case "MacSettingsView":
             MacSettingsView(selectedTab: .general)
         case "MacComponentCatalogView":

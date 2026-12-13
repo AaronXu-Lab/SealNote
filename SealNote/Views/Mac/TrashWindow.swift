@@ -23,12 +23,7 @@ struct TrashView: View {
                                 .padding(.horizontal, DS.s3)
                                 .padding(.vertical, DS.s1)
                                 .contextMenu {
-                                    Button("恢复") {
-                                        restore(trashNote)
-                                    }
-                                    Button("永久删除", role: .destructive) {
-                                        permanentlyDelete(trashNote)
-                                    }
+                                    trashActions(for: trashNote)
                                 }
                         }
 
@@ -102,7 +97,7 @@ struct TrashView: View {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return vaultStore.trashNotes }
         return vaultStore.trashNotes.filter { trashNote in
-            trashTitle(for: trashNote).localizedCaseInsensitiveContains(query)
+            trashNote.title.localizedCaseInsensitiveContains(query)
                 || trashNote.body?.localizedCaseInsensitiveContains(query) == true
         }
     }
@@ -113,64 +108,26 @@ struct TrashView: View {
                 .padding(DS.s6)
     }
 
-    @ViewBuilder
     private func trashRow(for trashNote: TrashNote) -> some View {
-        TrashListRow(
-            title: trashTitle(for: trashNote),
-            subtitle: trashNote.isEncrypted ? "" : trashNote.body.map(notePreview) ?? ""
-        ) {
-            HStack(spacing: DS.s4) {
-                HStack(spacing: DS.s2) {
-                    if trashNote.isEncrypted {
-                        Image(systemName: "lock.fill")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundColor(DS.textSecondary)
-                            .frame(width: 22, height: 22)
-                            .background(DS.surfaceSunken)
-                            .clipShape(Circle())
-                            .overlay(Circle().stroke(DS.line, lineWidth: 0.5))
-                    }
-                    AUIBadge("\(trashNote.remainingDays) 天", systemImage: "clock", size: .sm, variant: .light, color: .primary)
-                }
-
+        let days = trashNote.remainingDays
+        let countdown = days > 0 ? "\(days) 天后永久删除" : "即将永久删除"
+        return AUIItemSurface(size: .sm) {
+            AUIListRow(trashNote.title, description: countdown,
+                       leading: .icon(trashNote.isEncrypted ? "lock.fill" : "doc.text"),
+                       trailingType: .buttons) {
                 Menu {
-                    Button("恢复") {
-                        restore(trashNote)
-                    }
-                    Divider()
-                    Button("永久删除", role: .destructive) {
-                        permanentlyDelete(trashNote)
-                    }
+                    trashActions(for: trashNote)
                 } label: {
                     Image(systemName: "ellipsis")
-                        .foregroundStyle(DS.textSecondary)
                 }
                 .menuStyle(.borderlessButton)
                 .buttonStyle(AUIButtonStyle(variant: .ghost, size: .sm, contentType: .icon))
-                .controlSize(.regular)
-                .tint(DS.textSecondary)
                 .menuIndicator(.hidden)
+                .accessibilityLabel("更多操作")
                 .help("更多操作")
             }
+            .accessibilityCustomContent("笔记类型", trashNote.isEncrypted ? "加密笔记" : "普通笔记")
         }
-    }
-
-    private func trashTitle(for trashNote: TrashNote) -> String {
-        if let body = trashNote.body {
-            return firstLine(of: body)
-        } else if trashNote.isEncrypted {
-            return trashNote.title
-        } else {
-            return "(无内容)"
-        }
-    }
-
-    private func notePreview(_ body: String) -> String {
-        NoteTitleFormatter.displayTitle(from: body, emptyTitle: "")
-    }
-
-    private func firstLine(of body: String) -> String {
-        NoteTitleFormatter.displayTitle(from: body, emptyTitle: NoteTitleFormatter.emptyTitle)
     }
 
     private var actionErrorBinding: Binding<Bool> {
@@ -182,6 +139,12 @@ struct TrashView: View {
                 }
             }
         )
+    }
+
+    @ViewBuilder
+    private func trashActions(for trashNote: TrashNote) -> some View {
+        Button("恢复") { restore(trashNote) }
+        Button("永久删除", role: .destructive) { permanentlyDelete(trashNote) }
     }
 
     private func restore(_ trashNote: TrashNote) {
@@ -217,18 +180,5 @@ struct TrashView: View {
     private func presentActionError(_ error: Error) {
         actionErrorMessage = error.localizedDescription
         SyncStatusStore.shared.setFailed(message: error.localizedDescription)
-    }
-}
-
-/// Product metadata/actions remain caller-owned; the row surface comes from AaronUI.
-struct TrashListRow<Trailing: View>: View {
-    let title: String
-    let subtitle: String
-    @ViewBuilder let trailing: () -> Trailing
-
-    var body: some View {
-        AUIItemSurface(size: .sm) {
-            AUIItem(title, description: subtitle.isEmpty ? nil : subtitle, size: .sm, trailing: trailing)
-        }
     }
 }
