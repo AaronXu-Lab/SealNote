@@ -35,7 +35,7 @@ nonisolated enum StorageLocation: Codable, Equatable {
         let url = try URL(resolvingBookmarkData: data, options: options, relativeTo: nil, bookmarkDataIsStale: &stale)
         let storage = FolderStorage(containerURL: url, scoped: true)
         try Self.validateFolder(url)
-        if stale { try Self.bookmark(url).save() }
+
         return storage
     }
 

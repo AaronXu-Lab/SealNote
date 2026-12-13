@@ -34,30 +34,103 @@ final class VaultStoreTests: XCTestCase {
         }
     }
 
-    func testMissingCloudIndexTargetsDoNotProducePhantomCards() throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-
-        // Five real notes plus stale index paths from older filenames/deletions.
-        let urls = (0..<12).map { directory.appendingPathComponent("note-\($0).md") }
-        for url in urls.prefix(5) {
-            try Data("note".utf8).write(to: url)
+    @MainActor
+    func testSelectedDirectoryPersistsAndDoesNotFallBackWhenRemoved() async throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let settings = SettingsStore(defaults: defaults)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
         }
-        XCTAssertEqual(urls.compactMap { VaultStore.cloudPlaceholderDates(for: $0) }.count, 5)
-        XCTAssertNil(VaultStore.cloudPlaceholderDates(for: urls[5]))
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let store = VaultStore(settings: settings)
+        XCTAssertTrue(store.needsLocation)
+        try await store.selectLocation(.bookmark(directory))
+        XCTAssertEqual(store.state, .ready)
+        XCTAssertEqual(store.totalNoteCount, 0)
+        let note = try await store.createNote(body: "External folder", isEncrypted: false)
+        let reopened = VaultStore(settings: settings)
+        await reopened.initialize()
+        XCTAssertEqual(reopened.readableNotes.first?.id, note.id)
+        try FileManager.default.removeItem(at: directory)
+        let missing = VaultStore(settings: settings)
+        await missing.initialize()
+        XCTAssertTrue(missing.needsLocation)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
     }
 
-    func testUndownloadedCloudPlaceholderStillProvidesCardDates() throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let url = directory.appendingPathComponent("note.md")
-        try Data().write(to: directory.appendingPathComponent(".note.md.icloud"))
+    @MainActor
+    func testIndependentLibrariesWithTheSameIDsRouteWritesToTheirOwners() async throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let settings = SettingsStore(defaults: defaults)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: root)
+        }
+        let first = root.appendingPathComponent("first")
+        let second = root.appendingPathComponent("second")
+        try FileManager.default.createDirectory(at: first, withIntermediateDirectories: true)
+        let store = VaultStore(settings: settings)
+        try await store.selectLocation(.bookmark(first))
+        let original = try await store.createNote(body: "Same", isEncrypted: false)
+        try FileManager.default.copyItem(at: first, to: second)
+        try await store.selectLocation(.bookmark(second), as: .iCloud)
+        XCTAssertEqual(store.defaultDestination, .folder)
+        XCTAssertEqual(Set(store.filteredNotes.map(\.id)).count, 2)
+        let other = try XCTUnwrap(store.readableNotes.first { $0.id != original.id })
+        XCTAssertEqual(store.sourceLabel(for: other.id), "iCloud 云盘")
+        try await store.updateNote(other, body: "Only second")
+        XCTAssertEqual(store.readableNotes.first { $0.id == original.id }?.body, "Same")
+        try await store.deleteNote(original)
+        XCTAssertEqual(store.readableNotes.map(\.body), ["Only second"])
+        try await store.restoreTrashNote(XCTUnwrap(store.trashNotes.first))
+        try store.setDefault(.iCloud)
+        let created = try await store.createNote(body: "Default destination", isEncrypted: false)
+        XCTAssertEqual(store.sourceLabel(for: created.id), "iCloud 云盘")
+        let restored = VaultStore(settings: settings)
+        await restored.initialize()
+        XCTAssertEqual(restored.defaultDestination, .iCloud)
+        XCTAssertEqual(restored.totalNoteCount, 3)
+        try await restored.setEnabled(false, for: .iCloud)
+        XCTAssertEqual(restored.defaultDestination, .folder)
+        XCTAssertEqual(restored.readableNotes.map(\.body), ["Same"])
+        do {
+            try await restored.updateNote(other, body: "Must not be redirected")
+            XCTFail("A disabled library must not write to the default")
+        } catch StorageError.locationUnavailable {}
+        try await restored.setEnabled(true, for: .iCloud)
+        XCTAssertEqual(restored.defaultDestination, .iCloud)
+        XCTAssertEqual(restored.totalNoteCount, 3)
+    }
 
-        let dates = try XCTUnwrap(VaultStore.cloudPlaceholderDates(for: url))
-        XCTAssertGreaterThan(dates.updatedAt, Date.distantPast)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+    @MainActor
+    func testChangingFolderDoesNotRedirectAnExistingSession() async throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let settings = SettingsStore(defaults: defaults)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: root)
+        }
+        let first = root.appendingPathComponent("first")
+        let second = root.appendingPathComponent("second")
+        for directory in [first, second] {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        }
+        let store = VaultStore(settings: settings)
+        try await store.selectLocation(.bookmark(first))
+        try await store.selectLocation(.bookmark(second))
+        let note = try await store.createNote(body: "Still in first", isEncrypted: false)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: try savedNoteURL(in: first, noteId: String(note.id.split(separator: ":").last!)).path))
+        let next = VaultStore(settings: settings)
+        await next.initialize()
+        XCTAssertEqual(next.state, .ready)
+        XCTAssertEqual(next.totalNoteCount, 0)
     }
     #endif
 

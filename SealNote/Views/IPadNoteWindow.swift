@@ -106,31 +106,31 @@ struct IPadNoteWindow: View {
                 StorageLocationSettings().padding()
             } else {
                 switch loadState {
-            case .loading:
-                AUILoading(label: "正在载入笔记…")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(DS.surfaceRaised.ignoresSafeArea())
+                case .loading:
+                    AUILoading(label: "正在载入笔记…")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(DS.surfaceRaised.ignoresSafeArea())
 
-            case .loaded(let note):
-                NoteEditorView(
-                    mode: .edit(note),
-                    presentation: .window,
-                    treatsNoteAsNewFlow: IPadTemporaryNoteRegistry.shared.noteIDs.contains(note.id)
-                ) { body, _ in
-                    try await vaultStore.updateNote(note, body: body)
-                    return vaultStore.readableNotes.first(where: { $0.id == note.id }) ?? note
-                }
-
-            case .failed(let message):
-                SNErrorState(title: "无法打开笔记", message: message, isRetrying: isRetrying, retry: {
-                    guard !isRetrying else { return }
-                    isRetrying = true
-                    Task {
-                        await loadNote()
-                        isRetrying = false
+                case .loaded(let note):
+                    NoteEditorView(
+                        mode: .edit(note),
+                        presentation: .window,
+                        treatsNoteAsNewFlow: IPadTemporaryNoteRegistry.shared.noteIDs.contains(note.id)
+                    ) { body, _ in
+                        try await vaultStore.updateNote(note, body: body)
+                        return vaultStore.readableNotes.first(where: { $0.id == note.id }) ?? note
                     }
-                }, close: { dismiss() })
-            }
+
+                case .failed(let message):
+                    SNErrorState(title: "无法打开笔记", message: message, isRetrying: isRetrying, retry: {
+                        guard !isRetrying else { return }
+                        isRetrying = true
+                        Task {
+                            await loadNote()
+                            isRetrying = false
+                        }
+                    }, close: { dismiss() })
+                }
             }
         }
         .onAppear {
@@ -140,7 +140,6 @@ struct IPadNoteWindow: View {
             registry.unregister(noteID)
         }
         .task(id: vaultStore.state == .ready) {
-            guard !vaultStore.needsLocation else { return }
             await loadNote()
         }
         .onChange(of: scenePhase) { _, phase in
@@ -160,6 +159,7 @@ struct IPadNoteWindow: View {
             break
         }
 
+        guard !vaultStore.needsLocation else { return }
         await vaultStore.cleanupAbandonedIPadDrafts()
 
         do {

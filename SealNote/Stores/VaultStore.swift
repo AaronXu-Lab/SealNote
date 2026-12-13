@@ -182,23 +182,12 @@ final class VaultStore: ObservableObject {
 
     init(storage: VaultStorage? = nil, settings: SettingsStore? = nil, keyStore: KeyStore = KeychainStore.shared) {
         let resolvedSettings = settings ?? .shared
-        if let storage {
-            self.storage = storage
-        } else if let location = StorageLocation.load() {
-            GoogleDriveSyncStore.shared.activate(location)
-            switch location {
-            case .drive(let account, _, _):
-                googleDriveAccountID = account
-                self.storage = GoogleDriveSyncStore.shared.storage(for: location)
-            case .folder:
-                self.storage = (try? location.openFolder()) ?? FolderStorage(containerURL: nil)
-            }
-        } else {
-            self.storage = FolderStorage(containerURL: nil)
-        }
+        self.managesLibraries = storage == nil
+        self.storage = storage ?? FolderStorage(containerURL: nil)
         self.settings = resolvedSettings
         self.keyStore = keyStore
         self.identityStore = VaultIdentityStore(defaults: resolvedSettings.userDefaults, keyStore: keyStore)
+        if managesLibraries { selection = StorageSelection.restore(from: resolvedSettings.userDefaults) }
     }
 
     #if DEBUG
@@ -226,6 +215,7 @@ final class VaultStore: ObservableObject {
     #endif
 
     var isKeyLoaded: Bool {
+        if managesLibraries { return defaultLibrary?.isKeyLoaded ?? false }
         #if DEBUG
         if currentKey != nil {
             return true
@@ -280,6 +270,7 @@ final class VaultStore: ObservableObject {
     }
 
     var iosKeyStatus: IOSVaultKeyStatus {
+        if managesLibraries { return defaultLibrary?.iosKeyStatus ?? .noReference }
         do {
             _ = try loadStoredIOSKey()
             return .available
@@ -302,54 +293,197 @@ final class VaultStore: ObservableObject {
     }
     #endif
 
-    var storageContainerURL: URL? { storage.containerURL }
-
-    var needsLocation: Bool { storage.containerURL == nil }
-    var isSystemFolder: Bool { storage is FolderStorage && googleDriveAccountID == nil && !needsLocation }
+    // The shared store presents a union. Each child owns its own index, key and I/O queue.
+    private let managesLibraries: Bool
+    @Published private(set) var selection = StorageSelection()
+    @Published private(set) var locationErrors: [StorageDestination: String] = [:]
     @Published private(set) var pendingLocation: StorageLocation?
+    private var libraries: [StorageDestination: VaultStore] = [:]
+    private var namespace = ""
+    private var changingLocations = false
 
-    func selectLocation(_ location: StorageLocation) async throws {
-        guard !initializationInProgress else { throw VaultError.notReady }
-        let next: FolderStorage
-        let account: String?
+    var enabledDestinations: [StorageDestination] {
+        StorageDestination.allCases.filter { libraries[$0] != nil }
+    }
+
+    var defaultDestination: StorageDestination? {
+        if let preferred = selection.preferred, libraries[preferred] != nil { return preferred }
+        return enabledDestinations.first
+    }
+
+    private var defaultLibrary: VaultStore? { defaultDestination.flatMap { libraries[$0] } }
+    var storageContainerURL: URL? { managesLibraries ? defaultLibrary?.storage.containerURL : storage.containerURL }
+    var activeRoots: [URL] { enabledDestinations.compactMap { libraries[$0]?.storage.containerURL } }
+    var needsLocation: Bool { managesLibraries ? libraries.isEmpty : storage.containerURL == nil }
+    var isSystemFolder: Bool { managesLibraries ? libraries.keys.contains { $0 != .googleDrive } : storage is FolderStorage && googleDriveAccountID == nil && !needsLocation }
+
+    func locationLabel(_ destination: StorageDestination) -> String? {
+        if case .drive(_, _, let name) = selection.locations[destination] { return name }
+        return libraries[destination]?.storage.containerURL?.lastPathComponent
+    }
+
+    func sourceLabel(for id: String) -> String? {
+        guard let source = enabledDestinations.first(where: { libraries[$0]?.owns(id) == true }) else { return nil }
+        return source == .folder ? (locationLabel(source) ?? source.title) : source.title
+    }
+
+    func setDefault(_ destination: StorageDestination) throws {
+        guard libraries[destination] != nil else { throw StorageError.locationUnavailable }
+        var next = selection
+        next.preferred = destination
+        try next.persist(to: settings.userDefaults)
+        selection = next
+    }
+
+    private func owns(_ id: String) -> Bool { !namespace.isEmpty && id.hasPrefix(namespace) }
+    private func scoped(_ note: Note) -> Note { note.identified(by: namespace + note.id) }
+
+    private func owner(_ id: String) throws -> (VaultStore, String) {
+        guard let child = libraries.values.first(where: { $0.owns(id) }) else { throw StorageError.locationUnavailable }
+        return (child, String(id.dropFirst(child.namespace.count)))
+    }
+
+    private func publishLibraries() {
+        let stores = enabledDestinations.compactMap { libraries[$0] }
+        plainNotes = stores.flatMap { store in store.plainNotes.map(store.scoped) }
+        decryptedNotes = stores.flatMap { store in store.decryptedNotes.map(store.scoped) }
+        lockedEncryptedNotes = stores.flatMap { store in
+            store.lockedEncryptedNotes.map { $0.identified(by: store.namespace + $0.id) }
+        }
+        trashNotes = stores.flatMap { store in
+            store.trashNotes.map { $0.identified(by: store.namespace + $0.id) }
+        }.sorted { $0.deletedAt > $1.deletedAt }
+        googleDriveAccountID = libraries[.googleDrive]?.googleDriveAccountID
+        pendingDownloadCount = stores.reduce(0) { $0 + $1.pendingDownloadCount }
+        state = stores.isEmpty ? .error(message: StorageError.locationUnavailable.localizedDescription) : .ready
+    }
+
+    private func mount(_ location: StorageLocation, at source: StorageDestination) async throws {
+        let drive = GoogleDriveSyncStore.shared
+        let backend: FolderStorage
         switch location {
         case .folder:
-            next = try location.openFolder()
-            account = nil
-        case .drive(let id, _, _):
-            next = GoogleDriveSyncStore.shared.storage(for: location)
-            account = id
+            backend = try location.openFolder()
+        case .drive:
+            backend = drive.storage(for: location)
         }
-        // Never rebind live editor sessions to a different directory.
-        if state == .ready {
-            if let googleDriveAccountID, let root = storage.containerURL {
-                try await GoogleDriveSyncStore.shared.flushBeforeSwitch(accountID: googleDriveAccountID, root: root, fileIO: fileIO)
-            }
-            try location.save()
-            pendingLocation = location
-            return
+        guard let root = backend.containerURL else { throw StorageError.locationUnavailable }
+        let path = root.resolvingSymlinksInPath().standardizedFileURL.path
+        guard !activeRoots.contains(where: {
+            let other = $0.resolvingSymlinksInPath().standardizedFileURL.path
+            return path == other || path.hasPrefix(other + "/") || other.hasPrefix(path + "/")
+        }) else { throw SelectionError.overlap }
+        let child = VaultStore(storage: backend, settings: settings, keyStore: keyStore)
+        child.namespace = source.rawValue + "-" + GoogleDriveSnapshot.sha256(Data(path.utf8)) + ":"
+        if case .drive(let account, _, _) = location {
+            drive.activate(location)
+            child.googleDriveAccountID = account
         }
-        GoogleDriveSyncStore.shared.activate(location)
-        storage = next
-        googleDriveAccountID = account
-        vaultId = nil
-        state = .loading
-        await initialize()
-        guard state == .ready else {
-            if case .error(let message) = state { throw NSError(domain: "SealNote.Storage", code: 1, userInfo: [NSLocalizedDescriptionKey: message]) }
-            throw VaultError.notReady
+        await child.initialize()
+        if case .error(let message) = child.state {
+            if source == .googleDrive { drive.deactivate(preservingFailure: true) }
+            throw SelectionError.unavailable(message)
         }
-        try location.save()
-        #if os(macOS)
-        if state == .ready {
-            CLIServiceCoordinator.shared.vaultDidBecomeReady()
-            VaultExternalChangeMonitor.shared.start()
-            MacMenuBarController.shared.resumeAfterSelection()
+        guard child.state == .ready else { throw VaultError.notReady }
+        libraries[source] = child
+        locationErrors[source] = nil
+    }
+
+    private func restoreLibraries() async {
+        guard !changingLocations else { return }
+        changingLocations = true
+        defer { changingLocations = false }
+        for source in StorageDestination.allCases where selection.checked.contains(source) && libraries[source] == nil {
+            guard let location = selection.locations[source] else { continue }
+            do { try await mount(location, at: source) }
+            catch { locationErrors[source] = error.localizedDescription }
         }
+        publishLibraries()
+        #if os(iOS)
+        if !needsLocation { await cleanupAbandonedIPadDrafts() }
         #endif
     }
 
+    func selectLocation(_ location: StorageLocation, as source: StorageDestination? = nil) async throws {
+        guard !changingLocations else { throw VaultError.notReady }
+        let destination: StorageDestination
+        switch location {
+        case .drive: destination = .googleDrive
+        case .folder: destination = source ?? .folder
+        }
+        changingLocations = true
+        defer { changingLocations = false }
+        var next = selection
+        next.locations[destination] = location
+        next.setChecked(true, for: destination)
+        if let current = libraries[destination] {
+            if case .folder = location { _ = try location.openFolder() }
+            try await current.flushDrive()
+            try next.persist(to: settings.userDefaults)
+            pendingLocation = location
+            return
+        }
+        try await mount(location, at: destination)
+        try next.persist(to: settings.userDefaults)
+        selection = next
+        publishLibraries()
+        locationsChanged()
+    }
+
+    func setEnabled(_ enabled: Bool, for source: StorageDestination) async throws {
+        guard !changingLocations else { throw VaultError.notReady }
+        if enabled, let saved = selection.locations[source] {
+            try await selectLocation(saved, as: source)
+            return
+        }
+        var next = selection
+        next.setChecked(enabled, for: source)
+        if !enabled, let current = libraries[source] {
+            changingLocations = true
+            defer { changingLocations = false }
+            try await current.flushDrive()
+            if source == .googleDrive { GoogleDriveSyncStore.shared.deactivate() }
+            libraries[source] = nil
+            locationErrors[source] = nil
+        }
+        try next.persist(to: settings.userDefaults)
+        selection = next
+        publishLibraries()
+        locationsChanged()
+    }
+
+    private func flushDrive() async throws {
+        if let account = googleDriveAccountID, let root = storage.containerURL {
+            try await GoogleDriveSyncStore.shared.flushBeforeSwitch(vault: self, accountID: account, root: root, fileIO: fileIO)
+        }
+    }
+
+    private func locationsChanged() {
+        #if os(macOS)
+        guard self === VaultStore.shared else { return }
+        VaultExternalChangeMonitor.shared.stop()
+        guard !needsLocation else { return }
+        CLIServiceCoordinator.shared.vaultDidBecomeReady()
+        VaultExternalChangeMonitor.shared.start()
+        MacMenuBarController.shared.resumeAfterSelection()
+        #endif
+    }
+
+    private enum SelectionError: LocalizedError {
+        case overlap, unavailable(String)
+        var errorDescription: String? {
+            switch self {
+            case .overlap: "请为每个笔记库选择不同的目录，目录之间不能嵌套。"
+            case .unavailable(let reason): reason
+            }
+        }
+    }
+
     func syncGoogleDriveNow() async {
+        if managesLibraries {
+            await libraries[.googleDrive]?.syncGoogleDriveNow()
+            return
+        }
         guard state == .ready, let googleDriveAccountID, let root = storage.containerURL else { return }
         await GoogleDriveSyncStore.shared.syncNow(vault: self, root: root, accountID: googleDriveAccountID, fileIO: fileIO)
     }
@@ -411,6 +545,9 @@ final class VaultStore: ObservableObject {
     }
 
     func displayTitle(for note: Note, emptyTitle: String = NoteTitleFormatter.emptyTitle) -> String {
+        if managesLibraries, let (child, id) = try? owner(note.id) {
+            return child.displayTitle(for: note.identified(by: id), emptyTitle: emptyTitle)
+        }
         if let entry = noteIndex.entry(for: note.id) {
             #if os(macOS)
             if Self.hasEncryptedIDFileName(entry) {
@@ -428,6 +565,9 @@ final class VaultStore: ObservableObject {
     }
 
     func hasStableTitle(for note: Note) -> Bool {
+        if managesLibraries, let (child, id) = try? owner(note.id) {
+            return child.hasStableTitle(for: note.identified(by: id))
+        }
         guard let entry = noteIndex.entry(for: note.id) else { return false }
         let mdFile = Self.urlForEntry(entry, storage: storage).flatMap { try? storage.loadMarkdownFile(at: $0) }
         return Self.stableExistingTitle(for: entry, mdFile: mdFile) != nil
@@ -527,7 +667,10 @@ final class VaultStore: ObservableObject {
 
     var readableNoteCount: Int { plainNotes.count + decryptedNotes.count }
     var encryptedNoteCount: Int { decryptedNotes.count + lockedEncryptedNotes.count }
-    var encryptedEntryCount: Int { noteIndex.entries.filter { $0.mode == .encrypted }.count }
+    var encryptedEntryCount: Int {
+        if managesLibraries { return libraries.values.reduce(0) { $0 + $1.encryptedEntryCount } }
+        return noteIndex.entries.filter { $0.mode == .encrypted }.count
+    }
     var lockedNoteCount: Int { lockedEncryptedNotes.count }
     var totalNoteCount: Int { readableNoteCount + lockedEncryptedNotes.count }
 
@@ -734,6 +877,10 @@ final class VaultStore: ObservableObject {
     #endif
 
     func initialize() async {
+        if managesLibraries {
+            await restoreLibraries()
+            return
+        }
         guard !initializationInProgress else { return }
         guard !needsLocation else {
             state = .error(message: StorageError.locationUnavailable.localizedDescription)
@@ -741,10 +888,7 @@ final class VaultStore: ObservableObject {
         }
         initializationInProgress = true
         defer { initializationInProgress = false }
-        #if os(iOS)
-        // Clear the previous failure before loading; iOS keeps its error surface visible during retry.
         if case .error = state { state = .loading }
-        #endif
         do {
             if vaultId == nil, let googleDriveAccountID, let root = storage.containerURL {
                 try await GoogleDriveSyncStore.shared.prepare(accountID: googleDriveAccountID, root: root, fileIO: fileIO)
@@ -775,7 +919,7 @@ final class VaultStore: ObservableObject {
                 GoogleDriveSyncStore.shared.observeChanges(in: root, vault: self)
             }
             #if os(iOS)
-            await cleanupAbandonedIPadDrafts()
+            if namespace.isEmpty { await cleanupAbandonedIPadDrafts() }
             resumeAutomaticCloudDownloads()
             #endif
         } catch {
@@ -1233,23 +1377,6 @@ final class VaultStore: ObservableObject {
         #endif
     }
 
-    #if os(iOS)
-    // Missing index targets may be stale after a rename or deletion on another
-    // device. Retain the index for synchronization, but only render a card when
-    // the file or its on-disk iCloud placeholder provides actual metadata.
-    nonisolated static func cloudPlaceholderDates(for url: URL) -> (createdAt: Date, updatedAt: Date)? {
-        let keys: Set<URLResourceKey> = [.creationDateKey, .contentModificationDateKey]
-        let placeholderURL = url.deletingLastPathComponent()
-            .appendingPathComponent(".\(url.lastPathComponent).icloud")
-        for candidate in [url, placeholderURL] {
-            guard let values = try? candidate.resourceValues(forKeys: keys),
-                  let updatedAt = values.contentModificationDate ?? values.creationDate else { continue }
-            return (values.creationDate ?? updatedAt, updatedAt)
-        }
-        return nil
-    }
-    #endif
-
     nonisolated private static func urlForEntry(_ entry: NoteIndexEntry, storage: VaultStorage) -> URL? {
         guard let container = storage.containerURL else { return nil }
         return entry.location == .notes
@@ -1535,6 +1662,9 @@ final class VaultStore: ObservableObject {
     /// Loads encrypted note bodies for an authorized CLI request without changing
     /// the UI's locked/decrypted note state.
     func encryptedNotesForCLI() throws -> [Note] {
+        if managesLibraries {
+            return try libraries.values.flatMap { child in try child.encryptedNotesForCLI().map(child.scoped) }
+        }
         let key = try currentEncryptionKey()
         return try noteIndex.entries.compactMap { entry in
             guard entry.mode == .encrypted, entry.location == .notes else {
@@ -1699,6 +1829,11 @@ final class VaultStore: ObservableObject {
     }
 
     func createKeyFile(at url: URL) async throws {
+        if managesLibraries {
+            guard let child = defaultLibrary else { throw StorageError.locationUnavailable }
+            defer { publishLibraries() }
+            return try await child.createKeyFile(at: url)
+        }
         guard settings.vaultKeyFileReference == nil else {
             throw VaultKeyFileError.keyAlreadyConfigured
         }
@@ -1723,6 +1858,11 @@ final class VaultStore: ObservableObject {
     #endif
 
     func openEncryptedNote(_ info: EncryptedNoteInfo) async throws -> Note {
+        if managesLibraries {
+            let (child, id) = try owner(info.id)
+            defer { publishLibraries() }
+            return child.scoped(try await child.openEncryptedNote(info.identified(by: id)))
+        }
         let key = try currentEncryptionKey()
         let url = info.url
         let mdFile = try await fileIO.perform { [storage] in try storage.loadMarkdownFile(at: url) }
@@ -1751,6 +1891,11 @@ final class VaultStore: ObservableObject {
 
     @discardableResult
     func decryptNotePermanently(_ note: Note) async throws -> Note {
+        if managesLibraries {
+            let (child, id) = try owner(note.id)
+            defer { publishLibraries() }
+            return child.scoped(try await child.decryptNotePermanently(note.identified(by: id)))
+        }
         guard let entry = noteIndex.entry(for: note.id),
               entry.mode == .encrypted,
               let url = Self.urlForEntry(entry, storage: storage) else {
@@ -1781,6 +1926,12 @@ final class VaultStore: ObservableObject {
     }
 
     func permanentlyDeleteAllEncryptedNotes() async throws -> Int {
+        if managesLibraries {
+            guard let child = defaultLibrary else { throw StorageError.locationUnavailable }
+            guard libraries.count == 1 else { throw SelectionError.unavailable("请仅启用要管理密钥的笔记库。") }
+            defer { publishLibraries() }
+            return try await child.permanentlyDeleteAllEncryptedNotes()
+        }
         let encryptedEntries = noteIndex.entries.filter { $0.mode == .encrypted }
         for entry in encryptedEntries {
             if let url = Self.urlForEntry(entry, storage: storage) {
@@ -1798,6 +1949,12 @@ final class VaultStore: ObservableObject {
     }
 
     func decryptAllEncryptedNotesAndRemoveKey() async throws -> Int {
+        if managesLibraries {
+            guard let child = defaultLibrary else { throw StorageError.locationUnavailable }
+            guard libraries.count == 1 else { throw SelectionError.unavailable("请仅启用要管理密钥的笔记库。") }
+            defer { publishLibraries() }
+            return try await child.decryptAllEncryptedNotesAndRemoveKey()
+        }
         let result = try preflightDecryptEncryptedNotes()
         let decrypted = result.notes
         for item in decrypted {
@@ -1826,6 +1983,12 @@ final class VaultStore: ObservableObject {
     }
 
     func exportPlaintextEncryptedNotesAndRemoveLocalNotes(to destinationURL: URL? = nil) async throws -> (url: URL, exportedCount: Int) {
+        if managesLibraries {
+            guard let child = defaultLibrary else { throw StorageError.locationUnavailable }
+            guard libraries.count == 1 else { throw SelectionError.unavailable("请仅启用要管理密钥的笔记库。") }
+            defer { publishLibraries() }
+            return try await child.exportPlaintextEncryptedNotesAndRemoveLocalNotes(to: destinationURL)
+        }
         let decrypted = try preflightDecryptAllEncryptedNotes()
         let export = try exportPlaintextNotes(decrypted, to: destinationURL)
 
@@ -1993,6 +2156,11 @@ final class VaultStore: ObservableObject {
     }
 
     func createKey() async throws {
+        if managesLibraries {
+            guard let child = defaultLibrary else { throw StorageError.locationUnavailable }
+            defer { publishLibraries() }
+            return try await child.createKey()
+        }
         #if os(macOS)
         throw CryptoError.keyNotFound
         #else
@@ -2019,6 +2187,11 @@ final class VaultStore: ObservableObject {
     }
 
     func importKeyFile(from url: URL) async throws -> Bool {
+        if managesLibraries {
+            guard let child = defaultLibrary else { throw StorageError.locationUnavailable }
+            defer { publishLibraries() }
+            return try await child.importKeyFile(from: url)
+        }
         #if os(macOS)
         let loaded = try loadKey(from: url)
         try validateKeyAgainstExistingEncryptedNote(loaded.key)
@@ -2087,6 +2260,12 @@ final class VaultStore: ObservableObject {
     }
 
     func unloadKey() async throws {
+        if managesLibraries {
+            guard let child = defaultLibrary else { throw StorageError.locationUnavailable }
+            guard libraries.count == 1 else { throw SelectionError.unavailable("请仅启用要管理密钥的笔记库。") }
+            defer { publishLibraries() }
+            return try await child.unloadKey()
+        }
         #if os(macOS)
         guard !hasEncryptedEntries else {
             throw VaultKeyFileError.encryptedNotesExist
@@ -2125,6 +2304,11 @@ final class VaultStore: ObservableObject {
     /// Non-destructive session lock: forget the in-memory key and re-project encrypted
     /// notes to "locked", leaving the Keychain key intact (P0-4). Reverse of `unlockSession()`.
     func lockSession() async {
+        if managesLibraries {
+            defer { publishLibraries() }
+            for child in libraries.values { await child.lockSession() }
+            return
+        }
         currentKey = nil
         decryptedNotes = []
         await reloadAllNotes(keyReloadMode: .explicit(nil))
@@ -2132,6 +2316,11 @@ final class VaultStore: ObservableObject {
 
     /// Reload the key from the Keychain and decrypt the vault again.
     func unlockSession() async throws {
+        if managesLibraries {
+            defer { publishLibraries() }
+            for child in libraries.values where child.isKeyLoaded { try await child.unlockSession() }
+            return
+        }
         let key = try loadStoredIOSKey()
         currentKey = key
         await reloadAllNotes(keyReloadMode: .explicit(key))
@@ -2200,6 +2389,12 @@ final class VaultStore: ObservableObject {
     }
 
     func resetKey() async throws {
+        if managesLibraries {
+            guard let child = defaultLibrary else { throw StorageError.locationUnavailable }
+            guard libraries.count == 1 else { throw SelectionError.unavailable("请仅启用要管理密钥的笔记库。") }
+            defer { publishLibraries() }
+            return try await child.resetKey()
+        }
         guard let vId = vaultId else { throw VaultError.notReady }
 
         try keyStore.deleteKey(forVaultId: vId)
@@ -2297,6 +2492,11 @@ final class VaultStore: ObservableObject {
     #endif
 
     func refreshFromStorage() async {
+        if managesLibraries {
+            defer { publishLibraries() }
+            for child in libraries.values { await child.refreshFromStorage() }
+            return
+        }
         SyncStatusStore.shared.setSyncing()
         #if os(macOS)
         let decryptedNoteIDs = Set(decryptedNotes.map(\.id))
@@ -2338,6 +2538,10 @@ final class VaultStore: ObservableObject {
     }
 
     func exportKeyFile() throws -> URL {
+        if managesLibraries {
+            guard let child = defaultLibrary else { throw StorageError.locationUnavailable }
+            return try child.exportKeyFile()
+        }
         let key = try currentEncryptionKey()
         let keyMaterial = keyManager.keyToBase64(key)
         let keyId: String
@@ -2368,6 +2572,11 @@ final class VaultStore: ObservableObject {
 
     @discardableResult
     func createNote(body: String, isEncrypted: Bool, generatesTitle: Bool = true) async throws -> Note {
+        if managesLibraries {
+            guard let child = defaultLibrary else { throw StorageError.locationUnavailable }
+            defer { publishLibraries() }
+            return child.scoped(try await child.createNote(body: body, isEncrypted: isEncrypted, generatesTitle: generatesTitle))
+        }
         guard !needsLocation else { throw StorageError.locationUnavailable }
         guard vaultId != nil else { throw VaultError.notReady }
 
@@ -2429,6 +2638,11 @@ final class VaultStore: ObservableObject {
     }
 
     func updateNote(_ note: Note, body: String, renameIfUntitled: Bool = true) async throws {
+        if managesLibraries {
+            let (child, id) = try owner(note.id)
+            defer { publishLibraries() }
+            return try await child.updateNote(note.identified(by: id), body: body, renameIfUntitled: renameIfUntitled)
+        }
         guard let _ = vaultId else { throw VaultError.notReady }
         let latestNote = readableNotes.first(where: { $0.id == note.id }) ?? note
         _ = try await saveReadableNote(
@@ -2441,6 +2655,10 @@ final class VaultStore: ObservableObject {
     }
 
     func loadAttachments(for noteId: String, location: NoteFileLocation = .notes) async -> [NoteAttachment] {
+        if managesLibraries {
+            guard let (child, id) = try? owner(noteId) else { return [] }
+            return await child.loadAttachments(for: id, location: location)
+        }
         do {
             return try await fileIO.perform { [storage] in
                 try storage.loadAttachmentManifest(for: noteId, location: location).attachments
@@ -2452,7 +2670,11 @@ final class VaultStore: ObservableObject {
 
     #if os(macOS)
     func hasAttachments(for noteId: String) -> Bool {
-        (try? storage.loadAttachmentManifest(for: noteId, location: .notes).attachments.isEmpty == false) ?? false
+        if managesLibraries {
+            guard let (child, id) = try? owner(noteId) else { return false }
+            return child.hasAttachments(for: id)
+        }
+        return (try? storage.loadAttachmentManifest(for: noteId, location: .notes).attachments.isEmpty == false) ?? false
     }
     #endif
 
@@ -2461,6 +2683,10 @@ final class VaultStore: ObservableObject {
         noteId: String,
         location: NoteFileLocation = .notes
     ) async throws -> URL {
+        if managesLibraries {
+            let (child, id) = try owner(noteId)
+            return try await child.attachmentURL(for: attachment, noteId: id, location: location)
+        }
         guard let url = storage.attachmentFileURL(
             for: noteId,
             fileName: attachment.fileName,
@@ -2486,6 +2712,13 @@ final class VaultStore: ObservableObject {
         for note: Note,
         currentBody: String
     ) async throws -> AttachmentMutationResult {
+        if managesLibraries {
+            let (child, id) = try owner(note.id)
+            defer { publishLibraries() }
+            let result = try await child.importImageAttachments(from: urls, for: note.identified(by: id), currentBody: currentBody)
+            return AttachmentMutationResult(note: child.scoped(result.note), attachments: result.attachments,
+                importedCount: result.importedCount, skippedCount: result.skippedCount, skippedReasons: result.skippedReasons)
+        }
         guard vaultId != nil else { throw VaultError.notReady }
         guard !urls.isEmpty else {
             return AttachmentMutationResult(
@@ -2555,6 +2788,13 @@ final class VaultStore: ObservableObject {
         from note: Note,
         currentBody: String
     ) async throws -> AttachmentMutationResult {
+        if managesLibraries {
+            let (child, id) = try owner(note.id)
+            defer { publishLibraries() }
+            let result = try await child.removeAttachment(id: attachmentId, from: note.identified(by: id), currentBody: currentBody)
+            return AttachmentMutationResult(note: child.scoped(result.note), attachments: result.attachments,
+                importedCount: result.importedCount, skippedCount: result.skippedCount, skippedReasons: result.skippedReasons)
+        }
         guard vaultId != nil else { throw VaultError.notReady }
         let existing = await loadAttachments(for: note.id)
         guard existing.contains(where: { $0.id == attachmentId }) else {
@@ -2797,6 +3037,11 @@ final class VaultStore: ObservableObject {
 
     @discardableResult
     func updateNoteMode(_ note: Note, body: String, mode: NoteMode) async throws -> Note {
+        if managesLibraries {
+            let (child, id) = try owner(note.id)
+            defer { publishLibraries() }
+            return child.scoped(try await child.updateNoteMode(note.identified(by: id), body: body, mode: mode))
+        }
         guard let _ = vaultId else { throw VaultError.notReady }
         let latestNote = readableNotes.first(where: { $0.id == note.id }) ?? note
         let fileMode: NoteFileMode = mode == .encrypted ? .encrypted : .plain
@@ -2809,6 +3054,12 @@ final class VaultStore: ObservableObject {
     }
 
     func encryptNoteForEditing(_ note: Note, body: String) async throws -> (note: Note, ciphertext: String) {
+        if managesLibraries {
+            let (child, id) = try owner(note.id)
+            defer { publishLibraries() }
+            let result = try await child.encryptNoteForEditing(note.identified(by: id), body: body)
+            return (child.scoped(result.note), result.ciphertext)
+        }
         guard let _ = vaultId else { throw VaultError.notReady }
         _ = try currentEncryptionKey()
         let latestNote = readableNotes.first(where: { $0.id == note.id }) ?? note
@@ -2816,6 +3067,11 @@ final class VaultStore: ObservableObject {
     }
 
     func decryptEncryptedNoteBody(_ note: Note) async throws -> String {
+        if managesLibraries {
+            let (child, id) = try owner(note.id)
+            defer { publishLibraries() }
+            return try await child.decryptEncryptedNoteBody(note.identified(by: id))
+        }
         let key = try currentEncryptionKey()
         guard let entry = noteIndex.entry(for: note.id),
               entry.mode == .encrypted,
@@ -3045,6 +3301,11 @@ final class VaultStore: ObservableObject {
     }
 
     func renameNote(_ note: Note, title: String, limitsLength: Bool = true) async throws {
+        if managesLibraries {
+            let (child, id) = try owner(note.id)
+            defer { publishLibraries() }
+            return try await child.renameNote(note.identified(by: id), title: title, limitsLength: limitsLength)
+        }
         guard let entry = noteIndex.entry(for: note.id), entry.location == .notes else {
             throw StorageError.fileNotFound
         }
@@ -3087,6 +3348,11 @@ final class VaultStore: ObservableObject {
     }
 
     func deleteNote(_ note: Note) async throws {
+        if managesLibraries {
+            let (child, id) = try owner(note.id)
+            defer { publishLibraries() }
+            return try await child.deleteNote(note.identified(by: id))
+        }
         let now = Date()
         let purgeAfter = now.addingTimeInterval(30 * 86400)
 
@@ -3144,6 +3410,11 @@ final class VaultStore: ObservableObject {
     }
 
     func discardEmptyNote(_ note: Note, body: String) async throws {
+        if managesLibraries {
+            let (child, id) = try owner(note.id)
+            defer { publishLibraries() }
+            return try await child.discardEmptyNote(note.identified(by: id), body: body)
+        }
         guard body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         if let manifest = try? storage.loadAttachmentManifest(for: note.id, location: .notes),
            !manifest.attachments.isEmpty {
@@ -3165,6 +3436,12 @@ final class VaultStore: ObservableObject {
     }
 
     func clearEmptyReadableNotes() async throws -> Int {
+        if managesLibraries {
+            defer { publishLibraries() }
+            var total = 0
+            for child in libraries.values { total += try await child.clearEmptyReadableNotes() }
+            return total
+        }
         let emptyNotes = readableNotes.filter { note in
             guard note.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
             if let manifest = try? storage.loadAttachmentManifest(for: note.id, location: .notes),
@@ -3185,6 +3462,11 @@ final class VaultStore: ObservableObject {
     }
 
     func deleteLockedNote(_ info: EncryptedNoteInfo) async throws {
+        if managesLibraries {
+            let (child, id) = try owner(info.id)
+            defer { publishLibraries() }
+            return try await child.deleteLockedNote(info.identified(by: id))
+        }
         let now = Date()
         let purgeAfter = now.addingTimeInterval(30 * 86400)
 
@@ -3226,6 +3508,11 @@ final class VaultStore: ObservableObject {
     }
 
     func restoreTrashNote(_ trashNote: TrashNote) async throws {
+        if managesLibraries {
+            let (child, id) = try owner(trashNote.id)
+            defer { publishLibraries() }
+            return try await child.restoreTrashNote(trashNote.identified(by: id))
+        }
         guard let srcURL = storage.trashFileURL(for: trashNote.id) else {
             throw StorageError.locationUnavailable
         }
@@ -3267,6 +3554,11 @@ final class VaultStore: ObservableObject {
     }
 
     func permanentlyDeleteTrashNote(_ trashNote: TrashNote) async throws {
+        if managesLibraries {
+            let (child, id) = try owner(trashNote.id)
+            defer { publishLibraries() }
+            return try await child.permanentlyDeleteTrashNote(trashNote.identified(by: id))
+        }
         try storage.permanentlyDeleteFile(at: trashNote.url)
         try storage.permanentlyDeleteAttachmentDirectory(for: trashNote.id, location: .trash)
         noteIndex.removeEntry(for: trashNote.id)
@@ -3275,6 +3567,11 @@ final class VaultStore: ObservableObject {
     }
 
     func emptyTrash() async throws {
+        if managesLibraries {
+            defer { publishLibraries() }
+            for child in libraries.values { try await child.emptyTrash() }
+            return
+        }
         try storage.emptyTrash()
         noteIndex.entries.removeAll { $0.location == .trash }
         try storage.saveIndex(noteIndex)
@@ -3282,6 +3579,11 @@ final class VaultStore: ObservableObject {
     }
 
     func purgeExpiredTrash() async {
+        if managesLibraries {
+            defer { publishLibraries() }
+            for child in libraries.values { await child.purgeExpiredTrash() }
+            return
+        }
         do {
             let loadedIndex = try await Task.detached(priority: .utility) { [storage, noteIndex] in
                 var index = noteIndex
@@ -3437,13 +3739,14 @@ final class VaultStore: ObservableObject {
 
         for (index, note) in plainOnly.enumerated() {
             let timestamp = fileDateFormatter.string(from: note.updatedAt)
-            let shortId = String(note.id.prefix(6))
+            let (library, originalID) = managesLibraries ? try owner(note.id) : (self, note.id)
+            let shortId = String(originalID.prefix(6))
             let safeIndex = String(format: "%03d", index + 1)
             let fileName = "\(safeIndex)-\(timestamp)-\(shortId).md"
             let fileURL = tmpDir.appendingPathComponent(fileName)
 
             let mdFile = MarkdownNoteFile(
-                noteId: note.id,
+                noteId: originalID,
                 createdAt: note.createdAt,
                 updatedAt: note.updatedAt,
                 title: Self.title(for: note.body),
@@ -3457,9 +3760,9 @@ final class VaultStore: ObservableObject {
                 isDirectory: true
             )
             try exportAttachmentDirectory(
-                for: note.id,
+                for: originalID,
                 to: attachmentDirectory,
-                storage: storage
+                storage: library.storage
             )
         }
 

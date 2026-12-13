@@ -531,7 +531,7 @@ struct HomeView: View {
 
     private func syncErrorBanner(_ message: String) -> some View {
         AUIItemSurface(size: .sm) {
-            AUIItem("同步失败", description: message, size: .sm, leading: .icon("exclamationmark.icloud")) {
+            AUIListRow("同步失败", description: message, leading: .icon("exclamationmark.icloud"), trailingType: .buttons) {
                 AUIButton("重试", variant: .light, size: .sm) {
                     Task { await vaultStore.refreshFromStorage() }
                 }
@@ -566,6 +566,16 @@ struct HomeView: View {
 
     @ViewBuilder
     private func noteRow(_ item: NoteListItem) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let label = vaultStore.sourceLabel(for: item.id) {
+                Label(label, systemImage: "folder").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            noteCard(item)
+        }
+    }
+
+    @ViewBuilder
+    private func noteCard(_ item: NoteListItem) -> some View {
         let isItemSelected = selectedIDs.contains(item.id)
         switch item {
         case .readable(let note):

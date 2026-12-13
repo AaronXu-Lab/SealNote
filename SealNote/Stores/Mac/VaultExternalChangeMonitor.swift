@@ -21,18 +21,16 @@ final class VaultExternalChangeMonitor {
 
     func start() {
         guard sources.isEmpty else { return }
-        guard let root = VaultStore.shared.storageContainerURL else { return }
-
-        monitoredRoot = root
+        let roots = VaultStore.shared.activeRoots
+        guard !roots.isEmpty else { return }
+        monitoredRoot = roots.first
         installLocalMutationObserver()
-        addDirectorySource(for: root)
-        addDirectorySource(for: root.appendingPathComponent("attachments", isDirectory: true))
-        addDirectorySource(for: root.appendingPathComponent("trash", isDirectory: true))
-        addDirectorySource(for: root.appendingPathComponent("trash/attachments", isDirectory: true))
-
-        MaintenanceLogStore.shared.record("vault_external_change_monitor_started", fields: [
-            "root": root.path
-        ])
+        for root in roots {
+            addDirectorySource(for: root)
+            for name in ["attachments", "trash", "trash/attachments"] {
+                addDirectorySource(for: root.appendingPathComponent(name, isDirectory: true))
+            }
+        }
     }
 
     func stop() {

@@ -175,33 +175,39 @@ struct AllNotesView: View {
         return "创建第一条笔记后会出现在这里。"
     }
 
-    @ViewBuilder
     private func noteRow(for item: NoteListItem) -> some View {
+        let title: String
+        let encrypted: Bool
         switch item {
         case .readable(let note):
-            AllNotesListRow(
-                title: vaultStore.displayTitle(for: note, emptyTitle: NoteTitleFormatter.emptyTitle),
-                subtitle: note.isEncrypted ? "" : notePreview(for: note),
-                isLocked: note.isEncrypted,
-                timeText: timeString(from: note.createdAt),
-                onOpen: { openNote(item) },
-                menu: { noteContextMenu(for: item) }
-            )
-
+            title = vaultStore.displayTitle(for: note, emptyTitle: NoteTitleFormatter.emptyTitle)
+            encrypted = note.isEncrypted
         case .locked(let info):
-            AllNotesListRow(
-                title: info.title,
-                subtitle: "",
-                isLocked: true,
-                timeText: timeString(from: info.createdAt),
-                onOpen: { openNote(item) },
-                menu: { noteContextMenu(for: item) }
-            )
+            title = info.title
+            encrypted = true
+        }
+
+        return AUIItemSurface(size: .sm) {
+            AUIListRow(title, description: DateFormatters.formatNoteListRelativeTime(item.createdAt),
+                       leading: .icon(encrypted ? "lock.fill" : "doc.text"), trailingType: .badge) {
+                if let source = vaultStore.sourceLabel(for: item.id) {
+                    AUIBadge(source, size: .sm).lineLimit(1).help(source)
+                }
+            } trailingHover: {
+                Menu { noteContextMenu(for: item) } label: { Image(systemName: "ellipsis") }
+                    .menuStyle(.borderlessButton)
+                    .buttonStyle(AUIButtonStyle(variant: .ghost, size: .sm, contentType: .icon))
+                    .menuIndicator(.hidden)
+                    .accessibilityLabel("更多操作")
+                    .help("更多操作")
+            }
+            .accessibilityCustomContent("笔记类型", encrypted ? "加密笔记" : "普通笔记")
         }
     }
 
     @ViewBuilder
     private func noteContextMenu(for item: NoteListItem) -> some View {
+        Button("打开") { openNote(item) }
         switch item {
         case .readable(let note):
             Button("重命名...") { beginRenaming(note) }
@@ -236,14 +242,6 @@ struct AllNotesView: View {
                 }
             }
         )
-    }
-
-    private func timeString(from date: Date) -> String {
-        DateFormatters.formatNoteListRelativeTime(date)
-    }
-
-    private func notePreview(for note: Note) -> String {
-        NoteTitleFormatter.displayTitle(from: note.body, emptyTitle: "")
     }
 
     private func openNote(_ item: NoteListItem) {
@@ -343,33 +341,4 @@ struct AllNotesView: View {
         }
     }
 
-}
-
-/// Keeps note actions and metadata together; AaronUI owns row layout and hover controls.
-struct AllNotesListRow<MenuContent: View>: View {
-    let title: String
-    let subtitle: String
-    let isLocked: Bool
-    let timeText: String
-    let onOpen: () -> Void
-    @ViewBuilder let menu: () -> MenuContent
-
-    var body: some View {
-        AUIItemSurface(size: .sm) {
-            AUIItem(title, description: subtitle.isEmpty ? nil : subtitle, size: .sm,
-                    titleBadge: isLocked ? AUIBadge("加密", systemImage: "lock.fill", size: .sm) : nil) {
-                Text(timeText).monospacedDigit()
-            } trailingHover: {
-                HStack(spacing: AUISpacing.sm) {
-                    AUIButton("打开", variant: .ghost, size: .sm, action: onOpen)
-                    Menu { menu() } label: { Image(systemName: "ellipsis") }
-                        .menuStyle(.borderlessButton)
-                        .buttonStyle(AUIButtonStyle(variant: .ghost, size: .sm, contentType: .icon))
-                        .menuIndicator(.hidden)
-                        .accessibilityLabel("更多操作")
-                        .help("更多操作")
-                }
-            }
-        }
-    }
 }

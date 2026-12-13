@@ -125,7 +125,7 @@ final class MacMenuBarController: NSObject, NSMenuDelegate {
         menu.addItem(.separator())
 
         if vaultStore.needsLocation {
-            let choose = NSMenuItem(title: "选择存储位置…", action: #selector(showSettings), keyEquivalent: "")
+            let choose = NSMenuItem(title: "选择存储位置…", action: #selector(chooseLocation), keyEquivalent: "")
             choose.target = self
             menu.addItem(choose)
         } else {
@@ -210,17 +210,38 @@ final class MacMenuBarController: NSObject, NSMenuDelegate {
     }
 
     private var pendingAction: (() -> Void)?
+    private var locationWindow: NSWindow?
+
+    @objc private func chooseLocation() {
+        if locationWindow == nil {
+            let content = StorageLocationSettings().padding(24).frame(width: 440)
+            let window = NSWindow(contentViewController: NSHostingController(rootView: content))
+            window.title = "选择存储位置"
+            window.styleMask = [.titled, .closable]
+            window.isReleasedWhenClosed = false
+            window.delegate = self
+            window.center()
+            locationWindow = window
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        locationWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    func cancelPendingAction() {
+        pendingAction = nil
+    }
 
     func resumeAfterSelection() {
         let action = pendingAction
         pendingAction = nil
+        locationWindow?.close()
         action?()
     }
 
     @objc private func handleNewNote() {
         guard !vaultStore.needsLocation else {
             pendingAction = { [weak self] in self?.handleNewNote() }
-            openSettingsWindow()
+            chooseLocation()
             return
         }
         let mouseLocation = StickyNoteWindowManager.currentMouseLocation()
@@ -299,7 +320,7 @@ final class MacMenuBarController: NSObject, NSMenuDelegate {
     private func openRecentNote(at index: Int) {
         guard !vaultStore.needsLocation else {
             pendingAction = { [weak self] in self?.openRecentNote(at: index) }
-            openSettingsWindow()
+            chooseLocation()
             return
         }
         let items = recentMenuNotes()
@@ -338,7 +359,7 @@ final class MacMenuBarController: NSObject, NSMenuDelegate {
     }
 
     func openAllNotesWindow() {
-        guard !vaultStore.needsLocation else { openSettingsWindow(); return }
+        guard !vaultStore.needsLocation else { chooseLocation(); return }
         if allNotesWindow == nil {
             let hostingView = NSHostingView(rootView: AllNotesView())
             let window = NSWindow(
@@ -371,7 +392,7 @@ final class MacMenuBarController: NSObject, NSMenuDelegate {
     }
 
     func openTrashWindow() {
-        guard !vaultStore.needsLocation else { openSettingsWindow(); return }
+        guard !vaultStore.needsLocation else { chooseLocation(); return }
         if trashWindow == nil {
             let hostingView = NSHostingView(rootView: TrashView())
             let window = NSWindow(
@@ -581,9 +602,11 @@ final class MacMenuBarController: NSObject, NSMenuDelegate {
 
 extension MacMenuBarController: NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
-        if notification.object as? NSWindow === settingsWindow { pendingAction = nil }
         guard let window = notification.object as? NSWindow else { return }
-        if window == allNotesWindow {
+        if window == locationWindow {
+            pendingAction = nil
+            locationWindow = nil
+        } else if window == allNotesWindow {
             allNotesWindow = nil
         } else if window == trashWindow {
             trashWindow = nil
