@@ -14,7 +14,7 @@
 | Package name | com.xuweinan.sealnote.android |
 | SHA‑1 certificate fingerprint | 当前安装包签名证书的 SHA‑1 |
 | API | Google Drive API |
-| Scope | https://www.googleapis.com/auth/drive.appdata |
+| Scope | https://www.googleapis.com/auth/drive.file |
 
 本地构建用 signingReport 中 **Variant: debug** 的 **SHA1**。使用交付的 APK 时，直接从 APK 读取证书，以实际安装包的指纹为准。
 
@@ -27,7 +27,7 @@
 1. 用你的 Google 账号进入 Google Cloud Console，创建或选择一个由你管理的项目。建议为 Seal Note 选定长期使用的项目，以便后续调试构建与正式版使用同一应用数据空间。[Google Cloud 项目](https://console.cloud.google.com/cloud-resource-manager)
 2. 确认控制台顶部选中该项目，搜索 **Google Drive API** 并点击 **Enable**。[Google Drive API](https://console.cloud.google.com/apis/library/drive.googleapis.com)
 3. 打开 **Google Auth Platform → Branding → Get started**。应用名用 **Seal Note**，填你的用户支持邮箱与开发者联系邮箱。使用个人 Gmail 时，**Audience** 选 **External**，暂留 **Testing**。在 **Audience → Test users** 添加将用于两台 Android 设备的 Google 账号。[配置授权同意页](https://developers.google.com/workspace/guides/configure-oauth-consent)
-4. 在 **Data Access → Add or remove scopes** 添加 https://www.googleapis.com/auth/drive.appdata。这个 scope 只访问 Seal Note 自己的 Drive 应用数据，是 Google 列出的非敏感权限。普通 Drive 页面看不到其中的文件。[Drive 权限表](https://developers.google.com/workspace/drive/api/guides/api-specific-auth)
+4. 在 **Data Access → Add or remove scopes** 添加 https://www.googleapis.com/auth/drive.file。应用通过目录标记查找 Mac 默认库，已有的 Android 旧库仍可选择。[Drive 权限表](https://developers.google.com/workspace/drive/api/guides/api-specific-auth)
 5. 在 **Clients → Create client** 选择 **Android**，输入第一节的包名和 SHA‑1。保存后，在模拟器或真机打开 **Seal Note → 设置 → 连接 Google Drive**，选择已加入测试名单的账号并同意应用数据权限。Google Play 服务根据安装包的包名和签名定位凭据。此实现无需把 Client ID 填入 Android 源码，也无需 Web Client、Client Secret、重定向地址或 google-services.json。[Android 授权请求](https://developer.android.com/identity/authorization)
 
 首次连接会将本地保险库与授权的 Drive 账号绑定。建议先用测试账号和测试便签走通下列流程。「暂停同步」保留本地便签、Drive 数据与原账号绑定。若要测试另一个账号，使用新的模拟器或独立 Android 用户环境。
@@ -38,10 +38,10 @@
 
 | 场景 | 操作和预期结果 |
 | --- | --- |
-| 首次上传及拉取 | 在 A 新建一篇笔记并保存，连接 Drive 后点「立即同步」。B 连接同一账号并同步，应出现一篇锁定笔记。Google Drive 网页的普通文件列表中不会出现它。 |
+| 首次上传及拉取 | 在 A 连接 Drive 并将其设为默认位置，新建一篇笔记并保存，点「立即同步」。B 连接同一账号并同步，应出现一篇锁定笔记。Drive 目录中应能看到 .snvault 文件。 |
 | 解锁及双向更新 | 在 A 的「设置 → 加密密钥」导出 .snkey，通过你控制的渠道转到 B，并在 B 导入。打开该笔记，应看到 A 的正文。在 B 修改并保存，再同步 A，确认 A 看到改动。 |
 | 离线补传 | 在 B 断网修改笔记并保存，退出后重开确认本地内容仍在。恢复网络后手动同步，或等待系统安排后台任务。在 A 同步并核对内容。 |
-| 并发编辑 | 先让 A、B 同步同一版本，再断网各自修改并保存。两台恢复网络后分别同步，再在 A 同步一次。打开「同步冲突」，应能看到两个版本。选择保留一个版本，再次双向同步并确认冲突关闭。 |
+| 并发编辑 | 先让 A、B 同步同一版本，再断网各自修改并保存。两台恢复网络后分别同步，再在 A 同步一次。共享库应停止覆盖并提示冲突。先备份各端的独立修改。 |
 | 废纸篓 | 在 A 将笔记移到废纸篓。在 B 同步后应移出笔记列表。用 B 恢复，再同步 A，确认笔记重新出现在两边。 |
 | 账号及授权 | 暂停同步后确认本地笔记可读。尝试用已登录的原账号恢复。在 Google 账号的第三方连接页面撤销应用授权，确认 App 可提示重新授权，且本地笔记仍在。可用另一账号和全新模拟器验证，新账号不会读到原账号的笔记。 |
 | 重新安装前的备份 | 保存导出的 .snkey 和至少一份加密 Markdown 到受控位置。在一台独立测试设备上安装、同步并导入密钥，确认可恢复内容。 |
@@ -56,9 +56,9 @@
 | 授权报错，含 DEVELOPER_ERROR | 重新从当前安装的 APK 查证书 SHA‑1，核对包名和 Cloud 项目中的 Android Client，检查是否装了不同签名的构建。 |
 | 同意页提示 access_denied 或提示测试用户 | 核对当前设备选中的账号是否在同一 Cloud 项目的 **Audience → Test users** 名单，使用 Workspace 账号时也检查组织策略。 |
 | 同意后同步失败 | 核对 **Google Drive API** 是否已在对应 Client 的项目启用，确认 scope、网络和 Drive 剩余空间，随后重试。 |
-| 云端显示为空 | 确认两端账号一致、Android Clients 同属一个 Cloud 项目。用第二台 Android 设备验收，应用专属数据在普通 Drive 文件列表中不可见。 |
+| 云端显示为空 | 确认两端账号一致、Android Clients 同属一个 Cloud 项目。检查是否选择了同一个默认库，同名目录可能有不同 ID。 |
 | 笔记显示锁定 | 在能读到该笔记的设备导出对应 .snkey，导入当前设备。不同设备在同步前各自写过笔记时，可能有多把密钥，逐一备份和导入。 |
-| 需要彻底清理测试数据 | 先保留要保留的文件和密钥，暂停所有测试设备的同步，再在 Drive 的应用管理中删除隐藏应用数据。如果旧设备保留本地修订并重新同步，它们会再次上传。 |
+| 需要彻底清理测试数据 | 先保留要保留的文件和密钥，暂停所有测试设备的同步，再在 Drive 中删除对应测试目录。如果旧设备保留本地修订并重新同步，它们会再次上传。 |
 
 ## 五、可选的 Google Play 发布
 
@@ -71,8 +71,7 @@ Google Cloud OAuth 配置用于开发和测试。计划上架时，再用你的�
 
 ## 实现边界
 
-- 每次保存、移到废纸篓、恢复或处理冲突都写入独立的加密 Markdown 修订。Drive 握手先核对账号标识，通过分页逐项收发修订。已分配的 Drive 文件 ID 保存在本机，用于重试同一上传。
-- 同步会在启动、保存和手动触发时安排，也会使用 WorkManager 在联网时周期运行。后台执行时间由 Android 决定。
-- Drive 可看到笔记标识、修订关系、时间戳、废纸篓状态、密钥指纹和密文长度。笔记正文和从正文衍生的标题只有持有密钥的设备可读。文件选择器会把导出的 .snkey 写到你选的位置。
-- 这一版保留加密修订历史，废纸篓可恢复。长期、大批量使用会增长本地和 Drive 存储占用。
-- Android 同步数据与 Apple 版现有保险库独立。跨平台交换使用 Markdown 和 .snkey 文件，导入会在目标保险库创建新便签。
+- 与 macOS 共用同一 Google Cloud 项目，使用 drive.file 和 sealnoteDefault=apple-v1 标记。iOS 手动选择同一目录。仅打开默认库时才在目录缺失的情况下创建。旧版 Android 目录按原协议单独保留。
+- 共享库按 macOS 的二进制 plist、SHA-256 摘要和 .snvault / .snrev 历史链传输，大小上限 64 MiB。Android 保留附件和冲突文件，暂不提供附件编辑。Mac 端负责回收历史快照。检测到缺失历史、分支或两端同时修改时停止写入，不自动合并。
+- 启动、保存和手动触发会安排同步，WorkManager 也会在联网时周期运行。Mac 提示有新版本时重新启动以下载。
+- 已有明文保持明文，Android 新笔记默认加密。导入匹配的 .snkey 可解锁。密钥不写入共享快照。

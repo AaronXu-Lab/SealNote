@@ -273,7 +273,7 @@ struct StickyNoteEditorView: View {
                     .help("取消置顶")
                     .buttonStyle(.glassProminent)
                     .buttonBorderShape(.circle)
-                    .tint(DS.primary)
+                    .tint(DS.themeBright(settings.appTheme))
                 } else {
                     Button(action: { viewModel.togglePin() }) {
                         Label("置顶", systemImage: "pin.fill")

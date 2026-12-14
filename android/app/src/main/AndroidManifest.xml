@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:tools="http://schemas.android.com/tools" xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Only load AaronUI on API 31+. Earlier devices use Material controls. -->
+    <uses-sdk tools:overrideLibrary="lab.aaron.ui" />
     <uses-permission android:name="android.permission.INTERNET" />
 
     <application

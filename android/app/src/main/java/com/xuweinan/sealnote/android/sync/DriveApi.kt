@@ -1,6 +1,7 @@
 package com.xuweinan.sealnote.android.sync
 
 import com.xuweinan.sealnote.android.data.MAX_FILE_BYTES
+import com.xuweinan.sealnote.android.data.MAX_SNAPSHOT
 import com.xuweinan.sealnote.android.data.Revision
 import com.xuweinan.sealnote.android.data.readBounded
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -21,7 +22,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-internal data class DriveFolder(val id: String, val name: String)
+internal data class DriveFolder(val id: String, val name: String, val apple: Boolean = false)
 internal data class DriveAccount(val id: String, val email: String)
 internal data class RemoteRevision(val driveId: String, val revisionId: String)
 
@@ -43,7 +44,7 @@ internal class DriveApi(
     private val root: HttpUrl = "https://www.googleapis.com/".toHttpUrl(),
     private val client: OkHttpClient = http,
     private val folderId: String? = null,
-) : RevisionDrive {
+) : RevisionDrive, AppleDrive {
     override suspend fun account(): DriveAccount {
         val user = get("drive/v3/about", "fields" to "user(permissionId,emailAddress)").getJSONObject("user")
         return DriveAccount(user.getString("permissionId"), user.getString("emailAddress")).also {
@@ -51,31 +52,58 @@ internal class DriveApi(
         }
     }
 
-    suspend fun folders(): List<DriveFolder> {
-        val result = mutableListOf<DriveFolder>()
+    private suspend fun query(filter: String): List<DriveFolder> {
+        val files = mutableListOf<DriveFolder>()
+        val seen = mutableSetOf<String>()
         var page: String? = null
         do {
             val response = get("drive/v3/files", "spaces" to "drive",
-                "q" to "trashed = false and mimeType = 'application/vnd.google-apps.folder' and appProperties has { key='sealnote' and value='android-folder-v1' }",
-                "fields" to "nextPageToken,incompleteSearch,files(id,name)", "pageToken" to page)
-            check(!response.optBoolean("incompleteSearch"))
+                "q" to "trashed = false and $filter",
+                "fields" to "nextPageToken,incompleteSearch,files(id,name)", "pageSize" to "1000", "pageToken" to page)
+            if (response.optBoolean("incompleteSearch")) throw MissingHistory()
             val entries = response.getJSONArray("files")
             for (i in 0 until entries.length()) {
                 val file = entries.getJSONObject(i)
-                result.add(DriveFolder(file.getString("id"), file.getString("name")))
+                files.add(DriveFolder(file.getString("id"), file.getString("name")))
             }
             page = response.optString("nextPageToken").ifBlank { null }
+            if (page != null && !seen.add(page)) throw MissingHistory()
         } while (page != null)
-        return result
+        return files
     }
 
-    suspend fun createFolder(name: String): DriveFolder {
-        require(name.isNotBlank())
+    suspend fun folders() = query("mimeType = 'application/vnd.google-apps.folder' and appProperties has { key='sealnote' and value='android-folder-v1' }")
+
+    suspend fun defaultFolder(): DriveFolder {
+        val marked = query("mimeType = 'application/vnd.google-apps.folder' and appProperties has { key='sealnoteDefault' and value='apple-v1' }")
+        marked.minByOrNull { it.id }?.let { return it.copy(apple = true) }
+        val names = query("'root' in parents and name contains 'Seal Note'").map { it.name }.toSet()
+        var name = "Seal Note"
+        var suffix = 2
+        while (name in names) name = "Seal Note " + suffix++
         val body = JSONObject().put("name", name).put("mimeType", "application/vnd.google-apps.folder")
-            .put("appProperties", JSONObject().put("sealnote", "android-folder-v1"))
+            .put("appProperties", JSONObject().put("sealnote", "apple-v1").put("sealnoteDefault", "apple-v1"))
         val response = JSONObject(request(Request.Builder().url(endpoint("drive/v3/files"))
             .post(body.toString().toRequestBody("application/json".toMediaType()))))
-        return DriveFolder(response.getString("id"), name)
+        return DriveFolder(response.getString("id"), name, apple = true)
+    }
+
+    override suspend fun historyFiles() = query("'${parent()}' in parents and name contains 'sealnote-v1-'")
+        .map { AppleRevision.parse(it.id, it.name) }
+
+    override suspend fun fetch(fileId: String): ByteArray {
+        require(fileId.matches(Regex("[a-zA-Z0-9_-]+")))
+        val url = endpoint("drive/v3/files/$fileId").newBuilder().addQueryParameter("alt", "media").build()
+        return bytes(Request.Builder().url(url), MAX_SNAPSHOT)
+    }
+
+    override suspend fun upload(revision: AppleRevision, data: ByteArray) {
+        val metadata = JSONObject().put("name", revision.name).put("parents", JSONArray().put(parent()))
+        val body = MultipartBody.Builder().setType("multipart/related".toMediaType())
+            .addPart(metadata.toString().toRequestBody("application/json; charset=UTF-8".toMediaType()))
+            .addPart(data.toRequestBody("application/octet-stream".toMediaType())).build()
+        val url = endpoint("upload/drive/v3/files").newBuilder().addQueryParameter("uploadType", "multipart").build()
+        check(JSONObject(request(Request.Builder().url(url).post(body))).getString("id").isNotBlank())
     }
 
     private fun parent(): String = checkNotNull(folderId).also { require(it.matches(Regex("[a-zA-Z0-9_-]+"))) }
@@ -148,7 +176,9 @@ internal class DriveApi(
 
     private fun endpoint(path: String): HttpUrl = root.newBuilder().addPathSegments(path).build()
 
-    private suspend fun request(builder: Request.Builder): String = suspendCancellableCoroutine { continuation ->
+    private suspend fun request(builder: Request.Builder) = bytes(builder, MAX_FILE_BYTES).decodeToString()
+
+    private suspend fun bytes(builder: Request.Builder, max: Int): ByteArray = suspendCancellableCoroutine { continuation ->
         val call = client.newCall(builder.header("Authorization", "Bearer $token").build())
         continuation.invokeOnCancellation { call.cancel() }
         call.enqueue(object : Callback {
@@ -157,9 +187,9 @@ internal class DriveApi(
             override fun onResponse(call: Call, response: Response) {
                 val result = runCatching {
                     response.use {
-                        val limit = if (it.isSuccessful) MAX_FILE_BYTES else 64 * 1024
-                        val text = it.body?.byteStream()?.readBounded(limit)?.toString(Charsets.UTF_8).orEmpty()
-                        if (!it.isSuccessful) throw DriveException(it.code, parseReasons(text))
+                        val limit = if (it.isSuccessful) max else 64 * 1024
+                        val text = checkNotNull(it.body).byteStream().readBounded(limit)
+                        if (!it.isSuccessful) throw DriveException(it.code, parseReasons(text.decodeToString()))
                         text
                     }
                 }
@@ -176,7 +206,7 @@ internal class DriveApi(
     private companion object {
         val revisionName = Regex("[0-9a-f-]{36}\\.md")
         val http = OkHttpClient.Builder()
-            .callTimeout(30, TimeUnit.SECONDS)
+            .callTimeout(90, TimeUnit.SECONDS)
             .followRedirects(false)
             .retryOnConnectionFailure(false)
             .build()

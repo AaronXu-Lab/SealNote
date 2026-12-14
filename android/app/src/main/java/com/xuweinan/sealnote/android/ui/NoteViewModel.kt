@@ -1,6 +1,11 @@
 package com.xuweinan.sealnote.android.ui
 
 import android.app.Application
+import com.xuweinan.sealnote.android.data.Library
+import com.xuweinan.sealnote.android.data.VaultSnapshot
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import com.xuweinan.sealnote.android.sync.DriveApi
 import com.xuweinan.sealnote.android.sync.DriveFolder
 import android.net.Uri
@@ -22,6 +27,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 internal enum class Destination { NOTES, TRASH, SETTINGS }
@@ -31,6 +40,8 @@ internal sealed interface Selection {
     data object New : Selection
     data class Existing(val id: String) : Selection
 }
+
+internal data class EditorOptions(val font: Int, val line: Int, val privacy: Boolean, val theme: AppTheme)
 
 internal data class Draft(val base: Revision?, val original: String, val text: String) {
     val dirty get() = text != original
@@ -49,6 +60,7 @@ internal data class ScreenState(
     val draft: Draft? = null,
     val query: String = "",
     val busy: Boolean = false,
+    @get:StringRes val saveError: Int? = null,
     val authorizing: Boolean = false,
     val folders: List<DriveFolder>? = null,
     @get:StringRes val message: Int? = null,
@@ -59,20 +71,47 @@ internal class NoteViewModel(
     private val savedState: SavedStateHandle,
 ) : AndroidViewModel(application) {
     private val app = application as SealNoteApplication
-    val vault = app.vault.snapshot
+    private val preferences = app.getSharedPreferences("editor", Application.MODE_PRIVATE)
+    private val _options = MutableStateFlow(EditorOptions(
+        preferences.getInt("font", 14), preferences.getInt("line", 15),
+        preferences.getBoolean("privacy", true),
+        AppTheme.entries.firstOrNull { it.name == preferences.getString("theme", null) } ?: AppTheme.PINK,
+    ))
+    val options = _options.asStateFlow()
+
+    fun setOptions(value: EditorOptions) {
+        preferences.edit().putInt("font", value.font).putInt("line", value.line)
+            .putBoolean("privacy", value.privacy).putString("theme", value.theme.name).apply()
+        _options.value = value
+    }
+
     val sync = app.sync
+    val vault = combine(sync.location, app.folderVault.snapshot, app.repository(Library.DRIVE).snapshot) {
+        selection, local, remote -> selection.combined(local, remote)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, VaultSnapshot())
+
+    private fun target(): Library {
+        val selected = screen.value.selection as? Selection.Existing
+        val source = selected?.let { Library.owner(it.id) } ?: checkNotNull(sync.location.value.destination)
+        check(source in sync.location.value.available)
+        return source
+    }
+
+    fun enable(source: Library, checked: Boolean) = operation(R.string.folder_failed) {
+        sync.enable(source, checked)
+    }
     private val _screen = MutableStateFlow(ScreenState())
     val screen = _screen.asStateFlow()
 
     init {
-        if (sync.location.value != null) load() else update { copy(loading = false) }
+        load()
     }
 
     fun load() {
         viewModelScope.launch {
             update { copy(loading = true, loadFailed = false) }
             try {
-                app.vault.load()
+                sync.load()
                 update { copy(loading = false) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -98,31 +137,110 @@ internal class NoteViewModel(
 
     fun setQuery(query: String) = update { copy(query = query) }
 
-    fun edit(draft: Draft, text: String) = update { copy(draft = draft.copy(text = text)) }
+    private var timer: Job? = null
+    private val writes = Mutex()
 
-    fun save(draft: Draft) {
-        if (draft.text.toByteArray(Charsets.UTF_8).size > MAX_NOTE_BYTES) {
-            message(R.string.note_too_large)
-            return
-        }
-        operation(R.string.save_failed) {
-            val id = app.vault.save(draft.base, draft.text)
-            _screen.value = _screen.value.copy(selection = Selection.Existing(id), draft = null)
-            sync.scheduleAfterWrite()
-            message(if (sync.status.value.account != null) R.string.sync_queued else R.string.note_saved)
+    fun edit(draft: Draft, text: String) {
+        if (screen.value.busy) return
+        update { copy(draft = (this.draft ?: draft).copy(text = text), saveError = null) }
+        timer?.cancel()
+        timer = viewModelScope.launch {
+            delay(500)
+            timer = null // A later keystroke must never cancel a write already in progress.
+            persist()
         }
     }
 
-    fun trash(revision: Revision, trashed: Boolean) = operation(R.string.save_failed) {
-        app.vault.moveToTrash(revision, trashed)
-        closeEditor()
-        sync.scheduleAfterWrite()
-        message(if (trashed) R.string.note_trashed else R.string.note_restored)
+    fun flushBackground() {
+        if (screen.value.busy || screen.value.draft == null) return
+        timer?.cancel()
+        viewModelScope.launch { persist() }
+    }
+
+    // Re-read the latest draft under the lock. Typing during I/O keeps the same editor
+    // and rebases the next save on the exact revision returned by the repository.
+    private suspend fun persist(): Boolean = writes.withLock {
+        val draft = screen.value.draft ?: return@withLock true
+        if (!draft.dirty || (screen.value.selection == Selection.New && draft.text.isBlank())) return@withLock true
+        if (draft.text.toByteArray(Charsets.UTF_8).size > MAX_NOTE_BYTES) {
+            update { copy(saveError = R.string.note_too_large) }
+            return@withLock false
+        }
+        try {
+            val source = target()
+            val written = app.repository(source).save(draft.base, draft.text)
+            update { copy(draft = this.draft?.copy(base = written, original = draft.text), saveError = null) }
+            if (source == Library.DRIVE) sync.scheduleAfterWrite()
+            true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            update { copy(saveError = if (error is MissingKeyException) R.string.import_matching_key else R.string.save_failed) }
+            false
+        }
+    }
+
+    fun keepEditing() = update { copy(saveError = null) }
+
+    fun discard() {
+        timer?.cancel()
+        update { copy(selection = null, draft = null, saveError = null) }
+    }
+
+    fun navigate(action: () -> Unit) {
+        if (screen.value.busy) return
+        if (screen.value.draft == null) {
+            action()
+            return
+        }
+        timer?.cancel()
+        operation(R.string.save_failed) {
+            if (!persist()) return@operation
+            val draft = screen.value.draft
+            if (screen.value.selection == Selection.New && draft != null && draft.text.isBlank()) {
+                draft.base?.let { move(it, true) }
+            }
+            action()
+        }
+    }
+
+    private suspend fun move(revision: Revision, trashed: Boolean) {
+        val source = target()
+        app.repository(source).moveToTrash(revision, trashed)
+        if (source == Library.DRIVE) sync.scheduleAfterWrite()
+    }
+
+    fun trash(revision: Revision?, trashed: Boolean) {
+        timer?.cancel()
+        operation(R.string.save_failed) {
+            if (!persist()) return@operation
+            val current = screen.value.draft?.base ?: revision
+            if (current != null) move(current, trashed)
+            closeEditor()
+            if (current != null) message(if (trashed) R.string.note_trashed else R.string.note_restored)
+        }
+    }
+
+    fun moveFromList(item: NoteItem) = operation(R.string.save_failed) {
+        val source = Library.owner(item.id)
+        check(source in sync.location.value.available && !item.conflicted)
+        val active = (screen.value.selection as? Selection.Existing)?.id == item.id ||
+            screen.value.draft?.base?.id == item.latest.revision.id && source == target()
+        if (active) {
+            timer?.cancel()
+            if (!persist()) return@operation
+        }
+        val revision = if (active) screen.value.draft?.base ?: item.latest.revision else item.latest.revision
+        app.repository(source).moveToTrash(revision, !item.trashed)
+        if (source == Library.DRIVE) sync.scheduleAfterWrite()
+        if (active) closeEditor()
+        message(if (item.trashed) R.string.note_restored else R.string.note_trashed)
     }
 
     fun resolve(chosen: Revision, versions: Set<String>) = operation(R.string.resolve_failed) {
-        app.vault.resolve(chosen, versions)
-        sync.scheduleAfterWrite()
+        val source = target()
+        app.repository(source).resolve(chosen, versions)
+        if (source == Library.DRIVE) sync.scheduleAfterWrite()
         message(R.string.conflict_resolved)
     }
 
@@ -136,15 +254,19 @@ internal class NoteViewModel(
         }
         when (kind) {
             ImportKind.KEY -> {
-                app.vault.importKey(text)
+                // In Settings the default for new notes can differ from the library to unlock.
+                val source = if (screen.value.selection != null) target() else
+                    sync.location.value.available.firstOrNull { app.repository(it).unlocksAny(text) } ?: target()
+                app.repository(source).importKey(text)
                 message(R.string.key_imported)
             }
             ImportKind.MARKDOWN -> {
-                val id = app.vault.importMarkdown(text)
+                val source = target()
+                val id = source.key(app.repository(source).importMarkdown(text))
                 _screen.value = _screen.value.copy(
                     destination = Destination.NOTES, selection = Selection.Existing(id), draft = null, query = "",
                 )
-                sync.scheduleAfterWrite()
+                if (source == Library.DRIVE) sync.scheduleAfterWrite()
                 message(R.string.note_imported)
             }
         }
@@ -153,7 +275,7 @@ internal class NoteViewModel(
     fun prepareExport(request: ExportFile) {
         savedState["export_id"] = when (request) {
             is ExportFile.Key -> "key:" + request.fingerprint
-            is ExportFile.Markdown -> "note:" + request.revision.id
+            is ExportFile.Markdown -> "note:" + target().key(request.revision.id)
         }
     }
 
@@ -162,9 +284,12 @@ internal class NoteViewModel(
         if (uri == null) return
         operation(R.string.export_failed) {
             val contents = if (id.startsWith("key:")) {
-                app.vault.exportKey(id.removePrefix("key:"))
+                val fingerprint = id.removePrefix("key:")
+                val source = sync.location.value.available.first { fingerprint in app.repository(it).snapshot.value.fingerprints }
+                app.repository(source).exportKey(fingerprint)
             } else {
-                app.vault.exportMarkdown(id.removePrefix("note:"))
+                val key = id.removePrefix("note:")
+                app.repository(Library.owner(key)).exportMarkdown(key.substringAfter(':'))
             }
             withContext(Dispatchers.IO) {
                 checkNotNull(app.contentResolver.openOutputStream(uri, "wt")).use {
@@ -188,8 +313,13 @@ internal class NoteViewModel(
         setAuthorizing(false)
         operation(R.string.google_setup_failed) {
             val folders = DriveApi(token).folders()
-            accessToken = token
-            update { copy(folders = folders) }
+            if (folders.isEmpty()) {
+                sync.connect(token)
+                update { ScreenState(loading = false) }
+            } else {
+                accessToken = token
+                update { copy(folders = folders) }
+            }
         }
     }
 
@@ -198,10 +328,9 @@ internal class NoteViewModel(
         update { copy(folders = null) }
     }
 
-    fun openDrive(folder: DriveFolder?, name: String) = operation(R.string.google_setup_failed) {
+    fun openDrive(folder: DriveFolder?) = operation(R.string.google_setup_failed) {
         val token = checkNotNull(accessToken)
-        val chosen = folder ?: DriveApi(token).createFolder(name.trim())
-        sync.connect(token, chosen)
+        sync.connect(token, folder)
         accessToken = null
         update { ScreenState(loading = false) }
     }

@@ -14,9 +14,63 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import com.xuweinan.sealnote.android.sync.AppleDrive
+import com.xuweinan.sealnote.android.sync.AppleRevision
+import com.xuweinan.sealnote.android.sync.VaultConflict
 
 @RunWith(AndroidJUnit4::class)
 class VaultPersistenceTest {
+    @Test
+    fun sharedVaultSurvivesRestartUnlockEditTrashRestoreAndConflict() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val root = File(context.cacheDir, "snapshot-test-" + System.nanoTime())
+        fun repo(name: String) = VaultRepository(VaultFiles(File(root, name), apple = true))
+        val remote = object : AppleDrive {
+            val history = mutableListOf<AppleRevision>()
+            lateinit var data: ByteArray
+            override suspend fun historyFiles() = history.toList()
+            override suspend fun fetch(fileId: String) = data
+            override suspend fun upload(revision: AppleRevision, data: ByteArray) {
+                history.add(revision)
+                this.data = data
+            }
+        }
+        try {
+            val first = repo("one")
+            first.save(null, "private")
+            first.synchronizeApple(remote)
+            val key = first.exportKey(first.snapshot.value.fingerprints.single())
+            val other = repo("two")
+            other.synchronizeApple(remote)
+            assertNull(other.snapshot.value.notes.single().latest.body)
+            other.importKey(key)
+            assertEquals("private", other.snapshot.value.notes.single().latest.body)
+            val stale = first.revisions().single()
+            other.save(other.revisions().single(), "changed")
+            other.synchronizeApple(remote)
+            first.synchronizeApple(remote)
+            assertTrue(runCatching { first.save(stale, "stale draft") }.isFailure)
+            val reopened = repo("one")
+            reopened.load()
+            assertEquals("changed", reopened.snapshot.value.notes.single().latest.body)
+            reopened.moveToTrash(reopened.revisions().single(), true)
+            reopened.synchronizeApple(remote)
+            other.synchronizeApple(remote)
+            assertTrue(other.snapshot.value.notes.single().trashed)
+            other.moveToTrash(other.revisions().single(), false)
+            other.synchronizeApple(remote)
+            reopened.synchronizeApple(remote)
+            assertFalse(reopened.snapshot.value.notes.single().trashed)
+            reopened.save(reopened.revisions().single(), "one")
+            other.save(other.revisions().single(), "two")
+            other.synchronizeApple(remote)
+            assertTrue(runCatching { reopened.synchronizeApple(remote) }.exceptionOrNull() is VaultConflict)
+            assertEquals("one", reopened.snapshot.value.notes.single().latest.body)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     @Test
     fun reopensCiphertextWithKeystoreAndUnlocksSecondVaultUsingExportedKey() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext

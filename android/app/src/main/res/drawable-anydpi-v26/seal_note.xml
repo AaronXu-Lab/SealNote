@@ -1,0 +1,5 @@
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@drawable/seal_plate" />
+    <foreground android:drawable="@drawable/seal_foreground" />
+    <monochrome android:drawable="@drawable/seal_monochrome" />
+</adaptive-icon>

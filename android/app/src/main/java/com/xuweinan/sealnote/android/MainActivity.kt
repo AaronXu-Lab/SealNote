@@ -2,6 +2,8 @@ package com.xuweinan.sealnote.android
 
 import android.app.Activity
 import android.os.Bundle
+import android.os.Build
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -57,6 +59,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (Build.VERSION.SDK_INT >= 33) {
+            lifecycleScope.launch {
+                viewModel.options.collect { setRecentsScreenshotEnabled(!it.privacy) }
+            }
+        }
         setContent {
             SealNoteScreen(
                 model = viewModel,
@@ -67,6 +74,19 @@ class MainActivity : ComponentActivity() {
                 export = ::exportFile,
             )
         }
+    }
+
+    override fun onPause() {
+        if (Build.VERSION.SDK_INT < 33 && viewModel.options.value.privacy) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        viewModel.flushBackground()
+        super.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (Build.VERSION.SDK_INT < 33) window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
     }
 
     override fun onStart() {

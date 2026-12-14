@@ -1,12 +1,7 @@
 package com.xuweinan.sealnote.android.ui
 
-import android.content.ActivityNotFoundException
-import android.content.Intent
-import android.net.Uri
-import android.widget.TextView
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -19,7 +14,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -27,6 +21,15 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.os.PersistableBundle
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -35,18 +38,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import com.xuweinan.sealnote.android.R
 import com.xuweinan.sealnote.android.data.NoteItem
 import com.xuweinan.sealnote.android.data.Revision
-import io.noties.markwon.AbstractMarkwonPlugin
-import io.noties.markwon.Markwon
-import io.noties.markwon.MarkwonConfiguration
 
 @Composable
 internal fun EditorPane(
@@ -56,62 +54,74 @@ internal fun EditorPane(
     busy: Boolean,
     back: () -> Unit,
     edit: (Draft, String) -> Unit,
-    save: (Draft) -> Unit,
-    trash: (Revision, Boolean) -> Unit,
+    options: EditorOptions,
+    fullScreen: Boolean,
+    toggleFullScreen: (() -> Unit)?,
+    trash: (Revision?, Boolean) -> Unit,
     resolve: (Revision, Set<String>) -> Unit,
     importKey: () -> Unit,
     export: (ExportFile) -> Unit,
 ) = key(selection) {
-    var preview by rememberSaveable { mutableStateOf(false) }
+    var confirmDelete by rememberSaveable { mutableStateOf(false) }
     val version = item?.latest
     val liveDraft = version?.body?.let { Draft(version.revision, it, it) }
     val current = draft ?: liveDraft?.takeIf { !item.trashed && !item.conflicted }
-    val title = when {
-        selection == Selection.New -> stringResource(R.string.new_note)
-        version?.body == null -> stringResource(R.string.locked)
-        else -> version.title ?: stringResource(R.string.untitled)
+    val text = current?.text ?: version?.body.orEmpty()
+    val revision = current?.base ?: version?.revision
+    val trashed = item?.trashed == true
+    val context = LocalContext.current
+    val copyText = {
+        val clip = ClipData.newPlainText("Seal Note", text)
+        clip.description.extras = PersistableBundle().apply {
+            putBoolean("android.content.extra.IS_SENSITIVE", true)
+        }
+        context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(clip)
+        Unit
     }
+    val style = MaterialTheme.typography.bodyLarge.copy(fontSize = options.font.sp,
+        lineHeight = (options.font * options.line / 10f).sp)
 
     Column(Modifier.fillMaxSize()) {
-        PaneHeader(title, back) {
-            if (current != null) {
-                Button(
-                    onClick = { save(current) },
-                    enabled = !busy && current.dirty && (current.base != null || current.text.isNotBlank()),
-                ) {
-                    Text(stringResource(R.string.save))
+        PaneHeader("", back, close = true) {
+            if (toggleFullScreen != null) {
+                IconButton(onClick = toggleFullScreen, enabled = !busy) {
+                    Icon(painterResource(if (fullScreen) R.drawable.collapse_editor else R.drawable.expand_editor),
+                        stringResource(if (fullScreen) R.string.exit_full else R.string.enter_full))
                 }
             }
-            if (item != null && version != null && !item.conflicted) {
+            if (item?.conflicted != true) {
+                IconButton(onClick = copyText, enabled = text.isNotEmpty()) {
+                    Icon(painterResource(R.drawable.copy_body), stringResource(R.string.copy_body))
+                }
                 NoteMenu(
-                    enabled = !busy && draft?.dirty != true,
-                    trashed = item.trashed,
-                    move = { trash(version.revision, !item.trashed) },
-                    export = { export(ExportFile.Markdown(version.revision)) },
+                    enabled = !busy,
+                    trashed = trashed,
+                    canCopy = text.isNotEmpty(),
+                    copyText = copyText,
+                    move = { confirmDelete = true },
+                    export = if (revision == null || draft?.dirty == true) null
+                        else { { export(ExportFile.Markdown(revision)) } },
                 )
             }
         }
         when {
-            current != null -> Column(Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 10.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(!preview, { preview = false }, { Text(stringResource(R.string.edit)) })
-                    FilterChip(preview, { preview = true }, { Text(stringResource(R.string.preview)) })
-                }
-                if (preview) {
-                    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(vertical = 14.dp)) {
-                        MarkdownPreview(current.text)
-                    }
-                } else {
-                    OutlinedTextField(
-                        value = current.text,
-                        onValueChange = { edit(current, it) },
-                        readOnly = busy,
-                        label = { Text(stringResource(R.string.content_label)) },
-                        placeholder = { Text(stringResource(R.string.editor_placeholder)) },
-                        modifier = Modifier.fillMaxWidth().weight(1f).padding(top = 8.dp, bottom = 6.dp),
-                        textStyle = MaterialTheme.typography.bodyLarge,
-                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                    )
+            current != null -> {
+                val requester = remember { FocusRequester() }
+                OutlinedTextField(
+                    value = current.text,
+                    onValueChange = { edit(current, it) },
+                    readOnly = busy,
+                    colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = androidx.compose.ui.graphics.Color.Transparent,
+                        unfocusedBorderColor = androidx.compose.ui.graphics.Color.Transparent,
+                    ),
+                    placeholder = { Text(stringResource(R.string.editor_placeholder), style = style) },
+                    modifier = Modifier.fillMaxSize().focusRequester(requester),
+                    textStyle = style,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                )
+                LaunchedEffect(Unit) {
+                    if (selection == Selection.New) requester.requestFocus()
                 }
             }
             item?.conflicted == true -> ConflictPane(item, busy, resolve, importKey)
@@ -124,18 +134,47 @@ internal fun EditorPane(
             ) {
                 if (item?.trashed == true) {
                     Text(stringResource(R.string.trash_read_only), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Button(onClick = { trash(version.revision, false) }, enabled = !busy) {
+                    Button(onClick = { confirmDelete = true }, enabled = !busy) {
                         Text(stringResource(R.string.restore))
                     }
                 }
-                MarkdownPreview(version.body)
+                SelectionContainer { Text(version.body, style = style) }
             }
+        }
+    }
+    if (confirmDelete) {
+        ConfirmTrash(restore = trashed, persisted = revision != null, cancel = { confirmDelete = false }) {
+            confirmDelete = false
+            trash(revision, !trashed)
         }
     }
 }
 
 @Composable
-private fun NoteMenu(enabled: Boolean, trashed: Boolean, move: () -> Unit, export: () -> Unit) {
+internal fun ConfirmTrash(restore: Boolean, persisted: Boolean, cancel: () -> Unit, confirm: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = cancel,
+        title = { Text(stringResource(if (restore) R.string.restore else R.string.delete_note)) },
+        text = { Text(stringResource(when {
+            restore -> R.string.restore_hint
+            persisted -> R.string.delete_hint
+            else -> R.string.discard_title
+        })) },
+        confirmButton = {
+            TextButton(onClick = confirm) {
+                if (restore) Text(stringResource(R.string.restore_action))
+                else Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
+            }
+        },
+        dismissButton = { TextButton(onClick = cancel) { Text(stringResource(R.string.cancel)) } },
+    )
+}
+
+@Composable
+private fun NoteMenu(
+    enabled: Boolean, trashed: Boolean, canCopy: Boolean, copyText: () -> Unit,
+    move: () -> Unit, export: (() -> Unit)?,
+) {
     var expanded by remember { mutableStateOf(false) }
     androidx.compose.foundation.layout.Box {
         IconButton(onClick = { expanded = true }, enabled = enabled) {
@@ -143,6 +182,14 @@ private fun NoteMenu(enabled: Boolean, trashed: Boolean, move: () -> Unit, expor
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             DropdownMenuItem(
+                text = { Text(stringResource(R.string.copy_all)) },
+                enabled = canCopy,
+                onClick = {
+                    expanded = false
+                    copyText()
+                },
+            )
+            if (export != null) DropdownMenuItem(
                 text = { Text(stringResource(R.string.export_markdown)) },
                 onClick = {
                     expanded = false
@@ -150,7 +197,7 @@ private fun NoteMenu(enabled: Boolean, trashed: Boolean, move: () -> Unit, expor
                 },
             )
             DropdownMenuItem(
-                text = { Text(stringResource(if (trashed) R.string.restore else R.string.move_to_trash)) },
+                text = { Text(stringResource(if (trashed) R.string.restore else R.string.delete_note)) },
                 onClick = {
                     expanded = false
                     move()
@@ -190,7 +237,7 @@ private fun ConflictPane(
                         Text(stringResource(R.string.locked_hint))
                         TextButton(onClick = importKey, enabled = !busy) { Text(stringResource(R.string.import_key)) }
                     } else {
-                        MarkdownPreview(version.body)
+                        SelectionContainer { Text(version.body) }
                     }
                     TextButton(enabled = !busy && version.body != null, onClick = { chosen = version.revision }) {
                         Text(stringResource(R.string.keep_version))
@@ -213,46 +260,4 @@ private fun ConflictPane(
             dismissButton = { TextButton(onClick = { chosen = null }) { Text(stringResource(R.string.cancel)) } },
         )
     }
-}
-
-@Composable
-private fun MarkdownPreview(text: String) {
-    if (text.isBlank()) {
-        Text(stringResource(R.string.preview_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
-        return
-    }
-
-    val context = LocalContext.current
-    val colors = MaterialTheme.colorScheme
-    val markwon = remember(context) {
-        Markwon.builder(context).usePlugin(object : AbstractMarkwonPlugin() {
-            override fun configureConfiguration(builder: MarkwonConfiguration.Builder) {
-                builder.linkResolver { view, link ->
-                    val uri = Uri.parse(link)
-                    if (uri.scheme == "http" || uri.scheme == "https") {
-                        try {
-                            view.context.startActivity(Intent(Intent.ACTION_VIEW, uri))
-                        } catch (_: ActivityNotFoundException) {
-                            // The device has no browser to open this link.
-                        }
-                    }
-                }
-            }
-        }).build()
-    }
-    AndroidView(
-        modifier = Modifier.fillMaxWidth(),
-        factory = {
-            TextView(it).apply {
-                textSize = 16f
-                setTextIsSelectable(true)
-                setLineSpacing(0f, 1.20f)
-            }
-        },
-        update = { view ->
-            view.setTextColor(colors.onSurface.toArgb())
-            view.setLinkTextColor(colors.primary.toArgb())
-            markwon.setMarkdown(view, text)
-        },
-    )
 }

@@ -1,6 +1,8 @@
 package com.xuweinan.sealnote.android.ui
 
+import android.os.Build
 import androidx.compose.foundation.layout.Arrangement
+import lab.aaron.ui.*
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -11,6 +13,20 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Switch
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.background
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.semantics.Role
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.RadioButton
+import com.xuweinan.sealnote.android.data.Library
+import com.xuweinan.sealnote.android.data.LibrarySelection
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -34,7 +50,13 @@ import com.xuweinan.sealnote.android.sync.SyncStatus
 @Composable
 internal fun SettingsPane(
     status: SyncStatus,
-    location: String,
+    options: EditorOptions,
+    setOptions: (EditorOptions) -> Unit,
+    trash: () -> Unit,
+    importMarkdown: () -> Unit,
+    location: LibrarySelection,
+    enable: (Library, Boolean) -> Unit,
+    prefer: (Library) -> Unit,
     chooseFolder: () -> Unit,
     fingerprints: List<String>,
     busy: Boolean,
@@ -49,17 +71,17 @@ internal fun SettingsPane(
     Column(Modifier.fillMaxSize()) {
         PaneHeader(stringResource(R.string.settings), back)
         Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            SettingsSection(stringResource(R.string.choose_location)) {
-                Text(location)
-                val settled = !busy && (status.account == null || status.phase == SyncPhase.READY)
-                OutlinedButton(onClick = chooseFolder, enabled = settled) { Text(stringResource(R.string.choose_folder)) }
-                if (status.enabled && status.phase == SyncPhase.READY) {
-                    TextButton(onClick = connect, enabled = settled) { Text(stringResource(R.string.drive_folder)) }
+            SettingsSection(stringResource(R.string.notes)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    TextButton(onClick = trash, enabled = !busy) { Text(stringResource(R.string.trash)) }
+                    TextButton(onClick = importMarkdown, enabled = !busy) { Text(stringResource(R.string.open_markdown)) }
                 }
             }
+            val idle = !busy && status.phase != SyncPhase.RUNNING
+            LocationOptions(location, idle, chooseFolder, connect, enable, prefer)
             SettingsSection(stringResource(R.string.drive_section)) {
                 SupportingText(stringResource(R.string.drive_explanation))
                 val account = status.account
@@ -75,6 +97,8 @@ internal fun SettingsPane(
                     SyncPhase.REAUTHORIZE -> stringResource(R.string.sync_needs_auth)
                     SyncPhase.NETWORK_ERROR -> stringResource(R.string.sync_network_error)
                     SyncPhase.ACCOUNT_MISMATCH -> stringResource(R.string.sync_mismatch)
+                    SyncPhase.CONFLICT -> stringResource(R.string.sync_conflict)
+                    SyncPhase.HISTORY_ERROR -> stringResource(R.string.history_error)
                     SyncPhase.ERROR -> stringResource(R.string.sync_error)
                 }
                 SupportingText(statusText)
@@ -82,21 +106,46 @@ internal fun SettingsPane(
                 if (status.phase == SyncPhase.RUNNING || (busy && !status.enabled)) {
                     LinearProgressIndicator(Modifier.fillMaxWidth())
                 }
-                val idle = !busy && status.phase != SyncPhase.RUNNING
-                if (!status.enabled || status.phase == SyncPhase.REAUTHORIZE || status.phase == SyncPhase.ACCOUNT_MISMATCH) {
+                if (account != null && (!status.enabled || status.phase == SyncPhase.REAUTHORIZE || status.phase == SyncPhase.ACCOUNT_MISMATCH)) {
                     val action = when {
                         account == null -> R.string.connect
                         status.enabled -> R.string.reauthorize
                         else -> R.string.resume_sync
                     }
                     Button(onClick = connect, enabled = idle) { Text(stringResource(action)) }
-                } else {
+                } else if (account != null) {
                     Button(onClick = syncNow, enabled = idle && status.phase != SyncPhase.QUEUED) {
                         Text(stringResource(R.string.sync_now))
                     }
                 }
                 if (status.enabled) {
                     TextButton(onClick = pause, enabled = idle) { Text(stringResource(R.string.pause_sync)) }
+                }
+            }
+            SettingsSection(stringResource(R.string.editor_settings)) {
+                EditorPicker(stringResource(R.string.font_size), options.font, { it.toString() }) {
+                    setOptions(options.copy(font = it))
+                }
+                EditorPicker(stringResource(R.string.line_height), options.line, { (it / 10.0).toString() }) {
+                    setOptions(options.copy(line = it))
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.privacy), Modifier.weight(1f))
+                    Switch(checked = options.privacy, onCheckedChange = { setOptions(options.copy(privacy = it)) })
+                }
+            }
+            SettingsSection(stringResource(R.string.theme_color)) {
+                Column(Modifier.selectableGroup()) {
+                    for (theme in AppTheme.entries) {
+                        val selected = options.theme == theme
+                        Row(Modifier.fillMaxWidth().selectable(
+                            selected = selected, role = Role.RadioButton, onClick = { setOptions(options.copy(theme = theme)) }
+                        ).padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(selected, onClick = null)
+                            Text(stringResource(theme.title), Modifier.weight(1f).padding(start = 12.dp))
+                            Box(Modifier.size(22.dp).background(theme.swatch, CircleShape))
+                        }
+                    }
                 }
             }
             SettingsSection(stringResource(R.string.key_section)) {
@@ -155,4 +204,97 @@ private fun SettingsSection(title: String, content: @Composable ColumnScope.() -
 @Composable
 private fun SupportingText(value: String) {
     Text(value, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+}
+
+@Composable
+internal fun LocationOptions(
+    selection: LibrarySelection,
+    enabled: Boolean,
+    chooseFolder: () -> Unit,
+    connect: () -> Unit,
+    enable: (Library, Boolean) -> Unit,
+    prefer: (Library) -> Unit,
+) {
+    val rows = Library.entries.map<Library, @Composable () -> Unit> { source ->
+        @Composable {
+            val local = source == Library.FOLDER
+            val label = if (local) selection.folder else selection.drive
+            val checked = selection.label(source) != null
+            val title = if (local) stringResource(R.string.custom_folder) else "Google Drive"
+            val description = when {
+                source in selection.unavailable -> stringResource(R.string.local_load_failed)
+                checked -> label
+                else -> null
+            }
+            val configure = if (local) chooseFolder else connect
+            val toggle: (Boolean) -> Unit = { value ->
+                if (value && label == null) configure() else enable(source, value)
+            }
+            val action = stringResource(when {
+                label != null -> R.string.change_folder
+                local -> R.string.choose_folder
+                else -> R.string.connect
+            })
+            if (Build.VERSION.SDK_INT >= 31) {
+                AaronListRow(title, description = description, enabled = enabled, titleWrap = true,
+                    selection = ListRowSelection(checked, title, toggle)) {
+                    if (checked || label == null) {
+                        AaronButton(action, configure, variant = ControlVariant.Light, size = ControlSize.Sm,
+                            enabled = enabled)
+                    }
+                }
+            } else {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked, toggle, enabled = enabled)
+                    Column(Modifier.weight(1f)) {
+                        Text(title)
+                        description?.let { SupportingText(it) }
+                    }
+                    if (checked || label == null) TextButton(onClick = configure, enabled = enabled) { Text(action) }
+                }
+            }
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (Build.VERSION.SDK_INT >= 31) {
+            AaronListSection(items = rows, density = ListRowDensity.Compact)
+        } else {
+            Surface(shape = MaterialTheme.shapes.large) { Column { rows.forEach { it() } } }
+        }
+        if (selection.available.size > 1) {
+            SettingsSection(stringResource(R.string.default_destination)) {
+                if (Build.VERSION.SDK_INT >= 31) {
+                    AaronSegmented(listOf(AaronOption("FOLDER", stringResource(R.string.custom_folder), enabled),
+                        AaronOption("DRIVE", "Google Drive", enabled)), selection.destination?.name,
+                        { prefer(Library.valueOf(it)) }, fill = true)
+                } else {
+                    for (source in selection.available) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(selection.destination == source, { prefer(source) }, enabled = enabled)
+                            Text(if (source == Library.FOLDER) stringResource(R.string.custom_folder) else "Google Drive")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EditorPicker(label: String, selected: Int, format: (Int) -> String, select: (Int) -> Unit) {
+    var show by rememberSaveable { mutableStateOf(false) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f))
+        Box {
+            TextButton(onClick = { show = true }) { Text(format(selected)) }
+            DropdownMenu(expanded = show, onDismissRequest = { show = false }) {
+                for (value in 12..18) {
+                    DropdownMenuItem(text = { Text(format(value)) }, onClick = {
+                        select(value)
+                        show = false
+                    })
+                }
+            }
+        }
+    }
 }

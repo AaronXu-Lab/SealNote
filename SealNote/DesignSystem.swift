@@ -13,6 +13,17 @@ import AppKit
 enum DS {
     // MARK: - Colors
 
+    #if os(macOS)
+    /// 旧版亮主题色，深浅外观均保持明亮。
+    static func themeBright(_ theme: AppTheme) -> Color {
+        switch theme {
+        case .pink: return Color(hex: 0xFF94C5)
+        case .cyan: return Color(hex: 0x14C8D8)
+        case .green: return Color(hex: 0x30CF79)
+        }
+    }
+    #endif
+
     /// 品牌叶绿色；主按钮、发送、`#tags`、浮动按钮、热力图。
     static var primary: Color {
         #if os(macOS)

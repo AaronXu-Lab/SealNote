@@ -92,7 +92,7 @@ struct MacIntroView: View {
                 .font(.system(size: 46, weight: .semibold))
                 .foregroundStyle(DS.primaryDeep)
                 .frame(width: 96, height: 96)
-                .background(DS.primaryContainer)
+                .background(DS.surfaceSunken)
                 .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
                 .shadow(color: DS.floatShadow.color, radius: DS.floatShadow.radius, x: DS.floatShadow.x, y: DS.floatShadow.y)
         }
@@ -102,7 +102,7 @@ struct MacIntroView: View {
         HStack(alignment: .top, spacing: DS.s4) {
             ZStack {
                 RoundedRectangle(cornerRadius: DS.rMd, style: .continuous)
-                    .fill(DS.primaryContainer)
+                    .fill(DS.surfaceSunken)
                     .frame(width: 42, height: 42)
 
                 Image(systemName: systemImage)

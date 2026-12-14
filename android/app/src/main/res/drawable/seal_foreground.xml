@@ -1,0 +1,28 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="500" android:viewportHeight="500">
+  <group android:pivotX="250" android:pivotY="250" android:scaleX="0.61" android:scaleY="0.61" android:translateX="1" android:translateY="1">
+    <path android:pathData="M127 322 C135 263 118 209 139 163 C158 112 203 82 252 82.5 C321 82 368 139 370 220 L377 330 C360 387 310 415 241 415 C201 415 171 406 144 389 Q105 411 78 400 C55 391 72 366 95 360 C72 348 55 318 61 298 C68 277 105 288 127 322 Z" android:fillColor="@color/seal_fur" />
+    <group android:rotation="-9" android:pivotX="260" android:pivotY="185">
+      <path android:pathData="M196.8 180.0 a14.2 15.2 0 1 0 28.4 0 a14.2 15.2 0 1 0 -28.4 0 Z" android:fillColor="#1E191A" />
+      <path android:pathData="M300.0 179.0 a14.0 15.0 0 1 0 28.0 0 a14.0 15.0 0 1 0 -28.0 0 Z" android:fillColor="#1E191A" />
+      <path android:pathData="M204.5 174.0 a4.5 4.5 0 1 0 9.0 0 a4.5 4.5 0 1 0 -9.0 0 Z" android:fillColor="#F4F3F3" />
+      <path android:pathData="M308.1 173.7 a4.5 4.5 0 1 0 9.0 0 a4.5 4.5 0 1 0 -9.0 0 Z" android:fillColor="#F4F3F3" />
+      <path android:pathData="M252 187 C252 177 279 177 279 187 Q279 193 265.5 198 Q252 194 252 187 Z" android:fillColor="#1E191A" />
+      <path android:pathData="M237 201 C242 211 260 211 265 197 C271 210 287 210 293 201" android:strokeColor="#1E191A" android:strokeWidth="6" android:strokeLineCap="round" />
+      <path android:pathData="M174.5 198 Q179 197 191 197.5 M176.5 215 Q181 212 193 209.4 M335 197 L349 197 M334 208 L348 213" android:strokeColor="@color/seal_cheek" android:strokeWidth="5.4" android:strokeLineCap="round" />
+    </group>
+    <group android:rotation="-7.35" android:pivotX="333" android:pivotY="305">
+      <path android:pathData="M253.0 228.0 H413.0 Q429.0 228.0 429.0 244.0 V369.0 Q429.0 385.0 413.0 385.0 H253.0 Q237.0 385.0 237.0 369.0 V244.0 Q237.0 228.0 253.0 228.0 Z" android:fillColor="@color/seal_seam" />
+      <path android:pathData="M253.0 224.0 H413.0 Q429.0 224.0 429.0 240.0 V364.0 Q429.0 380.0 413.0 380.0 H253.0 Q237.0 380.0 237.0 364.0 V240.0 Q237.0 224.0 253.0 224.0 Z" android:fillColor="@color/seal_envelope" />
+      <path android:pathData="M237 242 H429 V252 Q429 260 421 265 L345 316 Q333 324 321 316 L245 265 Q237 260 237 252 Z" android:fillColor="@color/seal_seam" />
+      <path android:pathData="M237 248 V240 Q237 224 253 224 H413 Q429 224 429 240 V248 Q429 256 421 262 L345 312 Q333 320 321 312 L245 262 Q237 256 237 248 Z" android:fillColor="@color/seal_flap" />
+      <path android:pathData="M317 299 V286 A16.5 16.5 0 0 1 350 286 V299" android:strokeColor="@color/seal_seam" android:strokeWidth="8" />
+      <path android:pathData="M317 298 V284 A16.5 16.5 0 0 1 350 284 V298" android:strokeColor="@color/seal_shackle" android:strokeWidth="8" />
+      <path android:pathData="M312.0 296.0 H357.0 Q365.0 296.0 365.0 304.0 V336.0 Q365.0 344.0 357.0 344.0 H312.0 Q304.0 344.0 304.0 336.0 V304.0 Q304.0 296.0 312.0 296.0 Z" android:fillColor="@color/seal_seam" />
+      <path android:pathData="M312.0 292.0 H357.0 Q365.0 292.0 365.0 300.0 V332.0 Q365.0 340.0 357.0 340.0 H312.0 Q304.0 340.0 304.0 332.0 V300.0 Q304.0 292.0 312.0 292.0 Z" android:fillColor="@color/seal_lock" />
+      <path android:pathData="M331 319 A8.3 8.3 0 1 1 340 319 L341 327 Q341 329 339 329 H332 Q330 329 330 327 Z" android:fillColor="@color/seal_keyhole" />
+    </group>
+    <path android:pathData="M180 329 Q204 356 243 352 L245 363 Q208 360 180 329 Z" android:fillColor="@color/seal_envelope" />
+    <path android:pathData="M241 353 Q276 348 289 331 Q284 356 242 359 Z" android:fillColor="@color/seal_arm" />
+    <path android:pathData="M156 257 Q210 281 250 290 C306 304 301 349 250 353 Q208 357 177 329 Z" android:fillColor="@color/seal_fur" />
+  </group>
+</vector>

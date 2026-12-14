@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 500" stroke="none" fill="#000000" width="500" height="500">
+<path fill="#FDFCFC" d="M127 322 C135 263 118 209 139 163 C158 112 203 82 252 82.5 C321 82 368 139 370 220 L377 330 C360 387 310 415 241 415 C201 415 171 406 144 389 Q105 411 78 400 C55 391 72 366 95 360 C72 348 55 318 61 298 C68 277 105 288 127 322 Z" stroke="none" />
+<g transform="rotate(-9 260 185)" fill="#000000" stroke="none">
+<ellipse fill="#1E191A" cx="211" cy="180" rx="14.2" ry="15.2" stroke="none" />
+<ellipse fill="#1E191A" cx="314" cy="179" rx="14" ry="15" stroke="none" />
+<circle fill="#F4F3F3" cx="209" cy="174" r="4.5" stroke="none" />
+<circle fill="#F4F3F3" cx="312.6" cy="173.7" r="4.5" stroke="none" />
+<path fill="#1E191A" d="M252 187 C252 177 279 177 279 187 Q279 193 265.5 198 Q252 194 252 187 Z" stroke="none" />
+<path fill="none" stroke="#1E191A" stroke-linecap="round" stroke-width="6" d="M237 201 C242 211 260 211 265 197 C271 210 287 210 293 201" />
+<path fill="none" stroke="#FD85A6" stroke-width="5.4" stroke-linecap="round" d="M174.5 198 Q179 197 191 197.5 M176.5 215 Q181 212 193 209.4 M335 197 L349 197 M334 208 L348 213" />
+</g>
+<g transform="rotate(-7.35 333 305)" fill="#000000" stroke="none">
+<rect x="237" y="228" width="192" height="157" rx="16" fill="#FAC4CF" stroke="none" />
+<rect x="237" y="224" width="192" height="156" rx="16" fill="#FDDBE4" stroke="none" />
+<path fill="#FAC4CF" d="M237 242 H429 V252 Q429 260 421 265 L345 316 Q333 324 321 316 L245 265 Q237 260 237 252 Z" stroke="none" />
+<path fill="#FDE1E9" d="M237 248 V240 Q237 224 253 224 H413 Q429 224 429 240 V248 Q429 256 421 262 L345 312 Q333 320 321 312 L245 262 Q237 256 237 248 Z" stroke="none" />
+<path fill="none" stroke="#FAC4CF" stroke-width="8" d="M317 299 V286 A16.5 16.5 0 0 1 350 286 V299" />
+<path fill="none" stroke="#FDF8E9" stroke-width="8" d="M317 298 V284 A16.5 16.5 0 0 1 350 284 V298" />
+<rect fill="#FAC4CF" x="304" y="296" width="61" height="48" rx="8" stroke="none" />
+<rect fill="#FDE7B3" x="304" y="292" width="61" height="48" rx="8" stroke="none" />
+<path fill="#FC94B1" d="M331 319 A8.3 8.3 0 1 1 340 319 L341 327 Q341 329 339 329 H332 Q330 329 330 327 Z" stroke="none" />
+</g>
+<path fill="#FDDBE4" d="M180 329 Q204 356 243 352 L245 363 Q208 360 180 329 Z" stroke="none" />
+<path fill="#FAC7D3" d="M241 353 Q276 348 289 331 Q284 356 242 359 Z" stroke="none" />
+<path fill="#FDFCFC" d="M156 257 Q210 281 250 290 C306 304 301 349 250 353 Q208 357 177 329 Z" stroke="none" />
+</svg>

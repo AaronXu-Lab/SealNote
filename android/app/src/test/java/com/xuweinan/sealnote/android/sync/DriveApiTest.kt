@@ -15,7 +15,28 @@ import java.time.Instant
 
 class DriveApiTest {
     @Test
-    fun sendsAppDataOnlyAndFollowsEveryPage() = runBlocking {
+    fun keepsLegacyFoldersAndMarksNewSharedDefault() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(response("""{"files":[{"id":"folder-A","name":"A"}]}"""))
+            server.enqueue(response("""{"files":[]}"""))
+            server.enqueue(response("""{"files":[{"id":"A","name":"Seal Note"}]}"""))
+            server.enqueue(response("""{"id":"folder-B"}"""))
+            val drive = DriveApi("token", server.url("/"))
+            assertEquals(listOf(DriveFolder("folder-A", "A")), drive.folders())
+            assertTrue(server.takeRequest().requestUrl!!.queryParameter("q")!!.contains("android-folder-v1"))
+            assertEquals(DriveFolder("folder-B", "Seal Note 2", true), drive.defaultFolder())
+            assertTrue(server.takeRequest().requestUrl!!.queryParameter("q")!!.contains("sealnoteDefault"))
+            server.takeRequest()
+            val create = server.takeRequest()
+            assertEquals("POST", create.method)
+            assertTrue(create.body.readUtf8().contains("application/vnd.google-apps.folder"))
+            assertTrue(runCatching { drive.list() }.isFailure)
+            assertEquals(4, server.requestCount)
+        }
+    }
+
+    @Test
+    fun restrictsListingToSelectedFolderAndFollowsEveryPage() = runBlocking {
         MockWebServer().use { server ->
             val first = newId()
             val second = newId()
@@ -79,6 +100,29 @@ class DriveApiTest {
             val denied = runCatching { drive.list() }.exceptionOrNull() as DriveException
             assertTrue(throttle.retryable)
             assertFalse(denied.retryable)
+        }
+    }
+
+    @Test
+    fun sharesMacDefaultAndRoundTripsBinaryData() = runBlocking {
+        MockWebServer().use { server ->
+            val drive = DriveApi("token", server.url("/"), folderId = "shared")
+            val data = checkNotNull(javaClass.getResourceAsStream("/mac.snvault")).use { it.readBytes() }
+            val revision = AppleRevision("snap", AppleRevision.genesis, "1".repeat(64))
+            server.enqueue(response("""{"files":[{"id":"shared","name":"Mac"}]}"""))
+            server.enqueue(response("""{"files":[{"id":"snap","name":"${revision.name}"}]}"""))
+            server.enqueue(MockResponse().setBody(okio.Buffer().write(data)))
+            server.enqueue(response("""{"id":"added"}"""))
+            assertEquals(DriveFolder("shared", "Mac", true), drive.defaultFolder())
+            assertEquals(listOf(revision), drive.historyFiles())
+            assertTrue(data.contentEquals(drive.fetch("snap")))
+            drive.upload(revision, data)
+            assertTrue(server.takeRequest().requestUrl!!.queryParameter("q")!!.contains("apple-v1"))
+            assertTrue(server.takeRequest().requestUrl!!.queryParameter("q")!!.contains("'shared' in parents"))
+            assertEquals("media", server.takeRequest().requestUrl!!.queryParameter("alt"))
+            val upload = server.takeRequest().body
+            assertTrue(upload.indexOf(okio.ByteString.of(*data)) >= 0)
+            assertTrue(upload.readUtf8().contains(revision.name))
         }
     }
 

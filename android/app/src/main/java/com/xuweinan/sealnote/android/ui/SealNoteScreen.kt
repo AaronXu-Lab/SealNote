@@ -1,7 +1,17 @@
 package com.xuweinan.sealnote.android.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.Image
+import android.os.Build
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import com.xuweinan.sealnote.android.data.ENCRYPTED_PREFIX
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.foundation.BorderStroke
+import lab.aaron.ui.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -26,14 +36,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExtendedFloatingActionButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -53,8 +60,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -80,52 +85,54 @@ internal fun SealNoteScreen(
     val vault by model.vault.collectAsStateWithLifecycle()
     val sync by model.sync.status.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
-    val context = LocalContext.current
-    var onDiscard by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val notice = state.message?.let { stringResource(it) }
+    val options by model.options.collectAsStateWithLifecycle()
 
-    fun navigate(action: () -> Unit) {
-        if (state.busy) return
-        if (state.draft?.dirty == true) onDiscard = action else action()
-    }
-
-    LaunchedEffect(state.message) {
-        state.message?.let { message ->
-            snackbar.showSnackbar(context.getString(message))
+    LaunchedEffect(notice) {
+        notice?.let { message ->
+            snackbar.showSnackbar(message)
             model.clearMessage()
         }
     }
     BackHandler(state.destination != Destination.NOTES || state.selection != null) {
-        navigate {
+        model.navigate {
             if (state.selection != null) model.closeEditor() else model.destination(Destination.NOTES)
         }
     }
 
-    SealTheme {
+    SealTheme(options.theme) {
         Scaffold(
-            modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding(),
+            modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).windowInsetsPadding(WindowInsets.safeDrawing).imePadding(),
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             containerColor = MaterialTheme.colorScheme.background,
             snackbarHost = { SnackbarHost(snackbar) },
         ) { padding ->
             BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
-                val wide = maxWidth >= 760.dp
+                val tablet = maxWidth >= 760.dp
+                var full by remember(state.selection) { mutableStateOf(false) }
+                val wide = tablet && !full
                 val item = (state.selection as? Selection.Existing)?.let { selected ->
                     vault.notes.firstOrNull { it.id == selected.id }
                 }
                 when {
                     state.loading -> LoadingPane()
-                    location == null || state.loadFailed -> EmptyPane(stringResource(
+                    location.available.isEmpty() || state.loadFailed -> EmptyPane(stringResource(
                         if (state.loadFailed) R.string.local_load_failed else R.string.choose_location
                     )) {
                         val idle = !state.busy && !state.authorizing
-                        TextButton(onClick = chooseFolder, enabled = idle) { Text(stringResource(R.string.choose_folder)) }
-                        TextButton(onClick = connect, enabled = idle) { Text(stringResource(R.string.connect)) }
-                        if (state.loadFailed)
-                        TextButton(onClick = model::load) { Text(stringResource(R.string.retry)) }
+                        LocationOptions(location, idle, chooseFolder, connect, model::enable, model.sync::prefer)
+                        if (state.loadFailed || location.unavailable.isNotEmpty())
+                            TextButton(onClick = model::load) { Text(stringResource(R.string.retry)) }
                     }
                     state.destination == Destination.SETTINGS -> SettingsPane(
                         status = sync,
-                        location = location.orEmpty(),
+                        options = options,
+                        setOptions = model::setOptions,
+                        trash = { model.destination(Destination.TRASH) },
+                        importMarkdown = openMarkdown,
+                        location = location,
+                        enable = model::enable,
+                        prefer = model.sync::prefer,
                         chooseFolder = chooseFolder,
                         fingerprints = vault.fingerprints,
                         busy = state.busy || state.authorizing,
@@ -142,17 +149,20 @@ internal fun SealNoteScreen(
                             val notes = remember(vault.notes, inTrash, state.query) {
                                 vault.notes.filter { candidate ->
                                     candidate.trashed == inTrash && (state.query.isBlank() ||
-                                        candidate.versions.any { it.body?.contains(state.query.trim(), ignoreCase = true) == true })
+                                        candidate.versions.any {
+                                            it.title?.contains(state.query.trim(), ignoreCase = true) == true ||
+                                                it.body?.contains(state.query.trim(), ignoreCase = true) == true
+                                        })
                                 }
                             }
                             NotesPane(
                                 notes = notes,
                                 state = state,
                                 modifier = if (wide) Modifier.width(330.dp) else Modifier.weight(1f),
-                                select = { note -> navigate { model.open(note) } },
-                                create = { navigate(model::create) },
-                                openDestination = { navigate { model.destination(it) } },
-                                openMarkdown = { navigate { model.closeEditor(); openMarkdown() } },
+                                move = model::moveFromList,
+                                select = { note -> model.navigate { model.open(note) } },
+                                create = { model.navigate(model::create) },
+                                openDestination = { model.navigate { model.destination(it) } },
                                 setQuery = model::setQuery,
                             )
                         }
@@ -170,9 +180,11 @@ internal fun SealNoteScreen(
                                         item = item,
                                         draft = state.draft,
                                         busy = state.busy,
-                                        back = { navigate(model::closeEditor) },
+                                        back = { model.navigate(model::closeEditor) },
                                         edit = model::edit,
-                                        save = model::save,
+                                        options = options,
+                                        fullScreen = full,
+                                        toggleFullScreen = if (tablet) { { full = !full } } else null,
                                         trash = model::trash,
                                         resolve = model::resolve,
                                         importKey = openKey,
@@ -186,26 +198,21 @@ internal fun SealNoteScreen(
             }
         }
         state.folders?.let { folders ->
-            var name by remember { mutableStateOf("Seal Note") }
             AlertDialog(
                 onDismissRequest = { if (!state.busy) model.cancelFolders() },
                 title = { Text("Google Drive") },
                 text = {
                     LazyColumn {
                         items(folders, key = { it.id }) { folder ->
-                            TextButton(onClick = { model.openDrive(folder, "") }, enabled = !state.busy) {
-                                Text(folder.name)
+                            TextButton(onClick = { model.openDrive(folder) }, enabled = !state.busy) {
+                                Text(stringResource(R.string.legacy_drive, folder.name))
                             }
-                        }
-                        item {
-                            OutlinedTextField(value = name, onValueChange = { name = it },
-                                label = { Text(stringResource(R.string.folder_name)) }, singleLine = true)
                         }
                     }
                 },
                 confirmButton = {
-                    TextButton(onClick = { model.openDrive(null, name) }, enabled = !state.busy && name.isNotBlank()) {
-                        Text(stringResource(R.string.create_folder))
+                    TextButton(onClick = { model.openDrive(null) }, enabled = !state.busy) {
+                        Text(stringResource(R.string.shared_drive))
                     }
                 },
                 dismissButton = {
@@ -215,18 +222,19 @@ internal fun SealNoteScreen(
                 }
             )
         }
-        onDiscard?.let { action ->
+        state.saveError?.let { error ->
+            var discard by remember { mutableStateOf(false) }
             AlertDialog(
-                onDismissRequest = { onDiscard = null },
-                title = { Text(stringResource(R.string.discard_title)) },
+                onDismissRequest = model::keepEditing,
+                title = { Text(stringResource(if (discard) R.string.discard_title else error)) },
                 confirmButton = {
-                    TextButton(onClick = {
-                        onDiscard = null
-                        action()
-                    }) { Text(stringResource(R.string.discard)) }
+                    if (discard) TextButton(onClick = model::discard) { Text(stringResource(R.string.discard)) }
+                    else TextButton(onClick = model::keepEditing) { Text(stringResource(R.string.keep_editing)) }
                 },
                 dismissButton = {
-                    TextButton(onClick = { onDiscard = null }) { Text(stringResource(R.string.keep_editing)) }
+                    TextButton(onClick = { discard = !discard }) {
+                        Text(stringResource(if (discard) R.string.cancel else R.string.discard))
+                    }
                 },
             )
         }
@@ -239,57 +247,56 @@ private fun NotesPane(
     state: ScreenState,
     modifier: Modifier,
     select: (NoteItem) -> Unit,
+    move: (NoteItem) -> Unit,
     create: () -> Unit,
     openDestination: (Destination) -> Unit,
-    openMarkdown: () -> Unit,
     setQuery: (String) -> Unit,
 ) {
     val inTrash = state.destination == Destination.TRASH
+    var pendingMove by remember(inTrash) { mutableStateOf<NoteItem?>(null) }
+    pendingMove?.let { note ->
+        ConfirmTrash(restore = note.trashed, persisted = true, cancel = { pendingMove = null }) {
+            pendingMove = null
+            move(note)
+        }
+    }
     Box(modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             Row(
-                Modifier.fillMaxWidth().padding(start = 20.dp, end = 10.dp, top = 14.dp, bottom = 10.dp),
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Image(painterResource(R.drawable.seal_note), contentDescription = null, Modifier.size(36.dp))
-                Text(
-                    stringResource(R.string.app_name),
-                    Modifier.weight(1f),
-                    style = MaterialTheme.typography.headlineMedium,
-                    maxLines = 1,
-                )
-                IconButton(enabled = !state.busy, onClick = { openDestination(Destination.SETTINGS) }) {
-                    Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.settings))
+                IconButton(enabled = !state.busy, onClick = { openDestination(if (inTrash) Destination.NOTES else Destination.SETTINGS) }) {
+                    if (inTrash) Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back))
+                    else Icon(Icons.Default.Settings, stringResource(R.string.settings))
                 }
-            }
-            Row(
-                Modifier.padding(horizontal = 20.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                FilterChip(!inTrash, { openDestination(Destination.NOTES) }, { Text(stringResource(R.string.notes)) })
-                FilterChip(inTrash, { openDestination(Destination.TRASH) }, { Text(stringResource(R.string.trash)) })
-            }
-            OutlinedTextField(
-                value = state.query,
-                onValueChange = setQuery,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
-                label = { Text(stringResource(R.string.search)) },
-                singleLine = true,
-                shape = RoundedCornerShape(16.dp),
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                trailingIcon = if (state.query.isNotEmpty()) {
-                    {
-                        IconButton(onClick = { setQuery("") }) {
-                            Icon(Icons.Default.Close, contentDescription = stringResource(R.string.clear_search))
-                        }
+                Text(stringResource(if (inTrash) R.string.trash else R.string.app_name),
+                    Modifier.weight(1f), textAlign = TextAlign.Center,
+                    style = MaterialTheme.typography.headlineMedium, maxLines = 1)
+                if (inTrash) Box(Modifier.size(48.dp)) else {
+                    FilledIconButton(onClick = create, enabled = !state.busy) {
+                        Icon(Icons.Default.Edit, stringResource(R.string.new_note), Modifier.size(20.dp))
                     }
-                } else null,
-            )
-            if (!inTrash) {
-                TextButton(onClick = openMarkdown, enabled = !state.busy, modifier = Modifier.padding(start = 13.dp)) {
-                    Text(stringResource(R.string.open_markdown))
                 }
+            }
+            val search = stringResource(if (inTrash) R.string.search_trash else R.string.search)
+            val searchModifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+            val clear: (@Composable () -> Unit)? = if (state.query.isEmpty()) null else {
+                {
+                    IconButton(onClick = { setQuery("") }) {
+                        Icon(Icons.Default.Close, stringResource(R.string.clear_search))
+                    }
+                }
+            }
+            if (Build.VERSION.SDK_INT >= 31) {
+                AaronInput(state.query, setQuery, search, searchModifier, placeholder = search,
+                    variant = FieldVariant.Filled, showLabel = false, leading = {
+                        Icon(Icons.Default.Search, null, Modifier.size(20.dp))
+                    }, trailing = clear)
+            } else {
+                OutlinedTextField(state.query, setQuery, searchModifier, placeholder = { Text(search) },
+                    singleLine = true, shape = RoundedCornerShape(28.dp),
+                    leadingIcon = { Icon(Icons.Default.Search, null) }, trailingIcon = clear)
             }
             if (notes.isEmpty()) {
                 val title = when {
@@ -298,62 +305,92 @@ private fun NotesPane(
                     else -> R.string.no_notes
                 }
                 EmptyPane(stringResource(title)) {
-                    if (title == R.string.no_notes) {
-                        Text(
-                            stringResource(R.string.no_notes_hint),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                    }
+                    Text(
+                        stringResource(when (title) {
+                            R.string.no_results -> R.string.no_results_hint
+                            R.string.trash_empty -> R.string.trash_hint
+                            else -> R.string.no_notes_hint
+                        }),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
                 }
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxWidth(),
-                    contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 96.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     items(notes, key = { it.id }) { note ->
                         val selected = (state.selection as? Selection.Existing)?.id == note.id
-                        NoteCard(note, selected, !state.busy) { select(note) }
+                        NoteCard(note, selected, !state.busy, move = { pendingMove = note }) { select(note) }
                     }
                 }
             }
         }
-        if (!inTrash && !state.busy) {
-            ExtendedFloatingActionButton(
-                text = { Text(stringResource(R.string.new_note)) },
-                icon = { Icon(Icons.Default.Add, contentDescription = null) },
-                onClick = create,
-                modifier = Modifier.align(Alignment.BottomEnd).padding(20.dp),
-            )
-        }
+
     }
 }
 
 @Composable
-private fun NoteCard(note: NoteItem, selected: Boolean, enabled: Boolean, open: () -> Unit) {
+private fun NoteCard(note: NoteItem, selected: Boolean, enabled: Boolean, move: () -> Unit, open: () -> Unit) {
     val version = note.latest
     val title = version.title ?: stringResource(if (version.body == null) R.string.locked else R.string.untitled)
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
     ) {
         Column(
             Modifier.clickable(enabled = enabled, onClick = open).padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
-            Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
-            val excerpt = version.body?.lineSequence()?.filter { it.isNotBlank() }?.drop(1)?.firstOrNull()
-            if (!excerpt.isNullOrBlank()) {
-                Text(excerpt, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
-            }
             val time = formatDate(version.revision.note.updatedAt, short = true)
-            Text(
-                if (note.conflicted) "$time · ${stringResource(R.string.conflict)}" else time,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.labelMedium,
-            )
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(if (note.conflicted) "$time · ${stringResource(R.string.conflict)}" else time,
+                    modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelMedium)
+                if (!note.conflicted) Box {
+                    var expanded by remember { mutableStateOf(false) }
+                    IconButton(onClick = { expanded = true }, enabled = enabled) {
+                        Icon(Icons.Default.MoreVert, stringResource(R.string.card_actions, title))
+                    }
+                    DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
+                        if (!note.trashed && version.body != null) DropdownMenuItem(
+                            text = { Text(stringResource(R.string.edit_note)) },
+                            onClick = {
+                                expanded = false
+                                open()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(if (note.trashed) R.string.restore else R.string.delete_note)) },
+                            onClick = {
+                                expanded = false
+                                move()
+                            },
+                        )
+                    }
+                }
+            }
+            Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+            if (version.revision.note.body.startsWith(ENCRYPTED_PREFIX)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Default.Lock, null, Modifier.size(14.dp))
+                    Text(stringResource(if (version.body == null) R.string.locked_hint else R.string.encrypted_hint),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                }
+            } else {
+                val excerpt = version.body?.lineSequence()?.filter { it.isNotBlank() }?.drop(1)?.take(8)?.joinToString("\n")
+                if (!excerpt.isNullOrBlank()) {
+                    Text(excerpt, maxLines = 7, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+            note.sourceLabel?.let {
+                Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
     }
 }
@@ -376,14 +413,15 @@ private fun LoadingPane() {
 }
 
 @Composable
-internal fun PaneHeader(title: String, back: () -> Unit, actions: @Composable () -> Unit = {}) {
+internal fun PaneHeader(title: String, back: () -> Unit, close: Boolean = false, actions: @Composable () -> Unit = {}) {
     Surface(color = MaterialTheme.colorScheme.surface) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 8.dp).height(60.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(onClick = back) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
+                if (close) Icon(Icons.Default.Close, stringResource(R.string.close))
+                else Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
             }
             Text(title, Modifier.weight(1f).padding(horizontal = 4.dp), maxLines = 1,
                 overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleLarge)

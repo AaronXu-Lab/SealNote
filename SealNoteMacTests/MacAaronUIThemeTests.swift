@@ -64,13 +64,25 @@ final class MacAaronUIThemeTests: XCTestCase {
         for theme in AppTheme.allCases {
             MacAaronUITheme.apply(theme)
             for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+                MacAaronUITheme.apply(theme, increasedContrast: false)
+                let border = try resolve(AUIColor.lineControl, appearance)
+                let surface = try resolve(AUIColor.surface, appearance)
+                let hover = try resolve(AUIColor.onSurfaceFaint, appearance)
+                XCTAssertGreaterThanOrEqual(contrast(border, surface), 3)
+                XCTAssertGreaterThan(contrast(hover, surface), contrast(border, surface))
+                let neutral = AUIColorTheme.preset(.gray)
+                let expected = appearance == .aqua ? neutral.light[.surfaceTrack] : neutral.dark[.surfaceTrack]
+                XCTAssertEqual(try resolve(AUIColor.surfaceTrack, appearance),
+                               try resolve(XCTUnwrap(expected), appearance))
+                MacAaronUITheme.apply(theme, increasedContrast: true)
+                let track = try resolve(AUIColor.surfaceTrack, appearance)
+                XCTAssertGreaterThanOrEqual(contrast(track, try resolve(AUIColor.switchThumb, appearance)), 3)
+                XCTAssertGreaterThanOrEqual(contrast(track, try resolve(AUIColor.surface, appearance)), 3)
                 let pairs: [(String, Color, Color, Double)] = [
                     ("fill text", AUIColor.onPrimaryFill, AUIColor.primaryFill, 4.5),
                     ("fill hover text", AUIColor.onPrimaryFill, AUIColor.primaryFillHover, 4.5),
                     ("selected switch thumb", AUIColor.switchThumbSelected, AUIColor.primaryFill, 3),
-                    ("unselected switch thumb", AUIColor.switchThumb, AUIColor.surfaceTrack, 3),
                     ("selected switch track", AUIColor.primaryFill, AUIColor.surface, 3),
-                    ("unselected switch track", AUIColor.surfaceTrack, AUIColor.surface, 3),
                     ("muted text", AUIColor.onSurfaceMuted, AUIColor.surface, 4.5),
                     ("faint text", AUIColor.onSurfaceFaint, AUIColor.surface, 4.5)
                 ]

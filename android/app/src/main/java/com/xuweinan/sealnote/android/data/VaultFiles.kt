@@ -3,6 +3,8 @@ package com.xuweinan.sealnote.android.data
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.AtomicFile
+import org.json.JSONObject
+import com.xuweinan.sealnote.android.sync.AppleState
 import java.io.File
 import java.io.InputStream
 import java.nio.charset.StandardCharsets.UTF_8
@@ -34,7 +36,31 @@ internal fun AtomicFile.replace(bytes: ByteArray) {
     }
 }
 
-internal class VaultFiles(root: File, private val tree: DocumentTree? = null) {
+internal class VaultFiles(root: File, private val tree: DocumentTree? = null, val apple: Boolean = false) {
+    private val snapshot = AtomicFile(File(root, "vault.snvault"))
+    private val state = AtomicFile(File(root, "sync.json"))
+
+    fun readApple(): AppleSnapshot? {
+        check(apple)
+        val bytes = try { snapshot.readFully() } catch (_: java.io.FileNotFoundException) { return null }
+        return AppleSnapshot.decode(bytes)
+    }
+
+    fun writeApple(value: AppleSnapshot) {
+        check(apple)
+        snapshot.replace(value.encode())
+    }
+
+    fun readState(): AppleState {
+        val json = try { JSONObject(state.readFully().decodeToString()) }
+            catch (_: java.io.FileNotFoundException) { return AppleState() }
+        return AppleState(json.optString("base").ifEmpty { null }, json.optString("pending").ifEmpty { null })
+    }
+
+    fun writeState(value: AppleState) {
+        state.replace(JSONObject().put("base", value.base).put("pending", value.pending).toString().toByteArray())
+    }
+
     private val revisions = File(root, "revisions")
     private val keys = File(root, "keys")
     private val uploads = File(root, "uploads")
@@ -42,7 +68,7 @@ internal class VaultFiles(root: File, private val tree: DocumentTree? = null) {
         KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
     }
 
-    fun readRevisions(): List<Revision> = tree?.read() ?: filesIn(revisions, "md").map { file ->
+    fun readRevisions(): List<Revision> = if (apple) readApple()?.revisions.orEmpty() else tree?.read() ?: filesIn(revisions, "md").map { file ->
         val revision = Revision.parse(AtomicFile(file).readFully().toString(UTF_8))
         check(file.nameWithoutExtension == revision.id)
         revision

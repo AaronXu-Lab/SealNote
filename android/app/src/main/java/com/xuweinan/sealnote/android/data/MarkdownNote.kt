@@ -61,6 +61,7 @@ internal data class Revision(
     val parents: Set<String>,
     val fingerprint: String,
     val trashed: Boolean,
+    val displayTitle: String? = null,
 ) {
     fun render(): String = note.render(
         mapOf(

@@ -1,0 +1,13 @@
+<resources>
+    <color name="seal_top">#232223</color>
+    <color name="seal_bottom">#0C0C0D</color>
+    <color name="seal_fur">#F6F5F5</color>
+    <color name="seal_envelope">#EDD2DA</color>
+    <color name="seal_flap">#F1D8E0</color>
+    <color name="seal_lock">#EEDCAE</color>
+    <color name="seal_seam">#E8BBC6</color>
+    <color name="seal_cheek">#F782A1</color>
+    <color name="seal_keyhole">#E494AA</color>
+    <color name="seal_arm">#EDBFCA</color>
+    <color name="seal_shackle">#F5EFDF</color>
+</resources>
