@@ -1363,7 +1363,7 @@ final class StickyNoteEditorViewModel: ObservableObject {
 // MARK: - MacTextView
 
 /// 正文延伸到工具栏下方，同时按窗口实测标题栏高度补齐首行留白。
-private final class ToolbarInsetScrollView: NSScrollView {
+final class ToolbarInsetScrollView: NSScrollView {
     var baseInsets = NSEdgeInsets() {
         didSet { applyToolbarTopInset() }
     }
@@ -1427,7 +1427,15 @@ private final class ToolbarInsetScrollView: NSScrollView {
             1,
             width - textView.textContainerInset.width * 2 - MacStickyEditorLayout.glyphSafetyInset
         )
-        textContainer.containerSize = NSSize(width: textWidth, height: .greatestFiniteMagnitude)
+        // AppKit's automatic width omits the glyph safety inset. Letting it
+        // resize the container during a height change can rewrap the entire note.
+        if textContainer.widthTracksTextView {
+            textContainer.widthTracksTextView = false
+        }
+        let size = NSSize(width: textWidth, height: .greatestFiniteMagnitude)
+        if textContainer.containerSize != size {
+            textContainer.containerSize = size
+        }
         textView.layoutManager?.ensureLayout(for: textContainer)
 
         let usedHeight = textView.layoutManager?.usedRect(for: textContainer).height ?? 0
@@ -1445,14 +1453,14 @@ private final class ToolbarInsetScrollView: NSScrollView {
     func preservingVisibleOrigin(_ changes: () -> Void) {
         let origin = contentView.bounds.origin
         changes()
-        let maxY = max(0, documentView?.bounds.height ?? 0 - contentView.bounds.height)
-        let maxX = max(0, documentView?.bounds.width ?? 0 - contentView.bounds.width)
-        let boundedOrigin = NSPoint(
-            x: min(max(0, origin.x), maxX),
-            y: min(max(0, origin.y), maxY)
-        )
-        contentView.scroll(to: boundedOrigin)
-        reflectScrolledClipView(contentView)
+        // The clip view accounts for the toolbar and attachment tray insets.
+        var proposed = contentView.bounds
+        proposed.origin = origin
+        let boundedOrigin = contentView.constrainBoundsRect(proposed).origin
+        if contentView.bounds.origin != boundedOrigin {
+            contentView.scroll(to: boundedOrigin)
+            reflectScrolledClipView(contentView)
+        }
         scheduleAttachmentOverlapUpdate()
     }
 
@@ -1707,7 +1715,6 @@ struct MacTextView: NSViewRepresentable {
         textView.isAutomaticSpellingCorrectionEnabled = false
         textView.smartInsertDeleteEnabled = false
         textView.usesFindBar = true
-        textView.textContainer?.widthTracksTextView = true
         textView.textContainer?.heightTracksTextView = false
         textView.layoutManager?.usesFontLeading = false
 

@@ -5,6 +5,58 @@ import XCTest
 
 @MainActor
 final class EditorShiftSelectionTests: XCTestCase {
+    func testLongNoteKeepsScrollInsetsDuringHighlighting() {
+        let scroll = ToolbarInsetScrollView(frame: NSRect(x: 0, y: 0, width: 320, height: 220))
+        scroll.automaticallyAdjustsContentInsets = false
+        scroll.baseInsets = NSEdgeInsets(top: 40, left: 0, bottom: 0, right: 0)
+        scroll.bottomInset = 28
+        let view = AutoFocusTextView(frame: scroll.bounds)
+        view.isAutoFocusEnabled = false
+        view.isVerticallyResizable = true
+        scroll.documentView = view
+        view.string = String(repeating: "正文\n", count: 80) + "末行"
+        MarkdownHighlighter.applyMarkdownHighlighting(to: view, lineHeightMultiple: 1.5)
+        scroll.layoutSubtreeIfNeeded()
+        scroll.syncDocumentSize(view)
+        let clip = scroll.contentView
+        let bottom = view.bounds.height - clip.bounds.height + scroll.bottomInset
+        clip.scroll(to: NSPoint(x: 0, y: bottom))
+        XCTAssertEqual(clip.bounds.minY, bottom, accuracy: 1)
+
+        scroll.preservingVisibleOrigin {
+            MarkdownHighlighter.applyMarkdownHighlighting(to: view, lineHeightMultiple: 1.5)
+            scroll.syncDocumentSize(view)
+        }
+        XCTAssertEqual(clip.bounds.minY, bottom, accuracy: 1)
+
+        clip.scroll(to: NSPoint(x: 0, y: -40))
+        scroll.preservingVisibleOrigin { scroll.syncDocumentSize(view) }
+        XCTAssertEqual(clip.bounds.minY, -40, accuracy: 1)
+    }
+
+    func testTypingNearWrapBoundaryKeepsLongNoteHeightStable() throws {
+        let scroll = ToolbarInsetScrollView(frame: NSRect(x: 0, y: 0, width: 320, height: 220))
+        let view = AutoFocusTextView(frame: scroll.bounds)
+        view.isAutoFocusEnabled = false
+        view.isVerticallyResizable = true
+        scroll.documentView = view
+        let container = try XCTUnwrap(view.textContainer)
+        container.widthTracksTextView = true
+        container.lineFragmentPadding = 0
+        view.font = .systemFont(ofSize: 16)
+        view.string = String(repeating: String(repeating: "中", count: 20) + "\n", count: 50) + "末行"
+        scroll.layoutSubtreeIfNeeded()
+        scroll.syncDocumentSize(view)
+        let height = view.frame.height
+        XCTAssertGreaterThan(height, scroll.bounds.height)
+        for character in "继续输入" {
+            view.insertText(String(character), replacementRange: NSRange(location: view.string.utf16.count, length: 0))
+            scroll.syncDocumentSize(view)
+            XCTAssertEqual(container.containerSize.width, 317, accuracy: 0.1)
+            XCTAssertEqual(view.frame.height, height, accuracy: 1)
+        }
+    }
+
     func testShiftClickFromEndAfterTyping() throws {
         try checkSelection { view in
             view.moveToEndOfDocument(nil)
