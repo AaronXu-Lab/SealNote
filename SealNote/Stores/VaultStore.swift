@@ -550,7 +550,7 @@ final class VaultStore: ObservableObject {
         }
         if let entry = noteIndex.entry(for: note.id) {
             #if os(macOS)
-            if Self.hasEncryptedIDFileName(entry) {
+            if Self.hasIDFileName(entry) {
                 let file = Self.urlForEntry(entry, storage: storage).flatMap { try? storage.loadMarkdownFile(at: $0) }
                 return Self.stableExistingTitle(for: entry, mdFile: file)
                     ?? NoteTitleFormatter.displayTitle(from: note.body, emptyTitle: emptyTitle)
@@ -1545,15 +1545,16 @@ final class VaultStore: ObservableObject {
 
     #if os(macOS)
     // ID-based filenames identify the file, not the title chosen by the user.
-    nonisolated private static func hasEncryptedIDFileName(_ entry: NoteIndexEntry) -> Bool {
-        entry.mode == .encrypted && entry.fileName.caseInsensitiveCompare("\(entry.noteId).md") == .orderedSame
+    nonisolated private static func hasIDFileName(_ entry: NoteIndexEntry) -> Bool {
+        entry.fileName.caseInsensitiveCompare("\(entry.noteId).md") == .orderedSame
     }
     #endif
 
     nonisolated private static func title(for entry: NoteIndexEntry, mdFile: MarkdownNoteFile?) -> String {
         #if os(macOS)
-        if hasEncryptedIDFileName(entry) {
-            return stableExistingTitle(for: entry, mdFile: mdFile) ?? "加密笔记"
+        if hasIDFileName(entry) {
+            if let title = stableExistingTitle(for: entry, mdFile: mdFile) { return title }
+            return entry.mode == .encrypted ? "加密笔记" : NoteTitleFormatter.displayTitle(from: mdFile?.body ?? "")
         }
         #endif
         if entry.location == .notes {
@@ -1574,7 +1575,7 @@ final class VaultStore: ObservableObject {
 
     nonisolated private static func stableExistingTitle(for entry: NoteIndexEntry, mdFile: MarkdownNoteFile?) -> String? {
         #if os(macOS)
-        if hasEncryptedIDFileName(entry) {
+        if hasIDFileName(entry) {
             guard let title = mdFile?.title?.trimmingCharacters(in: .whitespacesAndNewlines),
                   !title.isEmpty, title != NoteTitleFormatter.emptyTitle,
                   title.caseInsensitiveCompare(entry.noteId) != .orderedSame else { return nil }
@@ -2637,21 +2638,32 @@ final class VaultStore: ObservableObject {
         return note
     }
 
-    func updateNote(_ note: Note, body: String, renameIfUntitled: Bool = true) async throws {
+    @discardableResult
+    func updateNote(_ note: Note, body: String, renameIfUntitled: Bool = true) async throws -> Note {
         if managesLibraries {
             let (child, id) = try owner(note.id)
             defer { publishLibraries() }
-            return try await child.updateNote(note.identified(by: id), body: body, renameIfUntitled: renameIfUntitled)
+            let saved = try await child.updateNote(
+                note.identified(by: id), body: body, renameIfUntitled: renameIfUntitled
+            )
+            return child.scoped(saved)
         }
         guard let _ = vaultId else { throw VaultError.notReady }
         let latestNote = readableNotes.first(where: { $0.id == note.id }) ?? note
-        _ = try await saveReadableNote(
-            latestNote,
+        #if os(macOS)
+        // A refresh may have replaced latestNote with another writer's version.
+        // Compare disk against the same editor revision as sourceUpdatedAt.
+        let baseline = note
+        #else
+        let baseline = latestNote
+        #endif
+        return try await saveReadableNote(
+            baseline,
             body: body,
             mode: latestNote.isEncrypted ? .encrypted : .plain,
             sourceUpdatedAt: note.updatedAt,
             renameIfUntitled: renameIfUntitled
-        )
+        ).note
     }
 
     func loadAttachments(for noteId: String, location: NoteFileLocation = .notes) async -> [NoteAttachment] {
@@ -3200,7 +3212,13 @@ final class VaultStore: ObservableObject {
         var conflictNote: Note?
         if let diskFile {
             let baselineUpdatedAt = sourceUpdatedAt ?? note.updatedAt
+            #if os(macOS)
+            // A second writer can save within the same second. Body comparisons
+            // below already exclude timestamp-only changes and identical writes.
+            let diskIsNewer = diskFile.updatedAt > baselineUpdatedAt
+            #else
             let diskIsNewer = diskFile.updatedAt.timeIntervalSince(baselineUpdatedAt) > 1
+            #endif
             let diskLogical = decryptedIfPossible(diskFile)
             let bodyDiffers = diskLogical != note.body
             MaintenanceLogStore.shared.record("note_save_conflict_check", fields: [
@@ -3212,7 +3230,12 @@ final class VaultStore: ObservableObject {
                 "body_differs": bodyDiffers,
                 "body_bytes": body.utf8.count
             ])
-            if diskIsNewer && bodyDiffers {
+            #if os(macOS)
+            let needsConflictCopy = diskIsNewer && bodyDiffers && diskLogical != body
+            #else
+            let needsConflictCopy = diskIsNewer && bodyDiffers
+            #endif
+            if needsConflictCopy {
                 // Keep the disk version as a visible "conflict copy" note instead of
                 // overwriting it into an invisible conflicts/ folder.
                 let conflictId = UUID().uuidString
@@ -3231,7 +3254,12 @@ final class VaultStore: ObservableObject {
                         title: conflictTitle,
                         body: diskFile.body    // raw disk body — keeps encryption
                     )
+                    #if os(macOS)
+                    // Never overwrite the disk version when its backup failed.
+                    try storage.saveMarkdownFile(conflictFile, at: conflictURL)
+                    #else
                     try? storage.saveMarkdownFile(conflictFile, at: conflictURL)
+                    #endif
                     try? cloneAttachmentDirectory(
                         fromNoteId: note.id,
                         toNoteId: conflictId,

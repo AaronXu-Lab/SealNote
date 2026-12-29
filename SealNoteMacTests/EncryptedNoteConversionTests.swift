@@ -31,6 +31,92 @@ final class EncryptedNoteConversionTests: XCTestCase {
         defaults = nil
     }
 
+    func testOverlappingEditorSavesKeepOnlyLatestBody() async throws {
+        var note = try await store.createNote(body: "记录", isEncrypted: false)
+        // Simulate an editor that has been open for several seconds without sleeping.
+        note.updatedAt = note.updatedAt.addingTimeInterval(-5)
+        let editor = StickyNoteEditorViewModel(note: note, vaultStore: store)
+        let started = expectation(description: "First autosave is writing")
+        let resume = DispatchSemaphore(value: 0)
+        storage.beforeWrite = { file in
+            guard file.body == "记录\n第一段" else { return }
+            started.fulfill()
+            _ = resume.wait(timeout: .now() + 5)
+        }
+        editor.textDidChange("记录\n第一段")
+        await fulfillment(of: [started], timeout: 3)
+        editor.textDidChange("记录\n第一段\n第二段")
+        editor.saveImmediately()
+        editor.onDisappear()
+        resume.signal()
+        for _ in 0..<200 {
+            if editor.note.body == editor.text { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(editor.note.body, editor.text)
+        XCTAssertEqual(store.plainNotes.map(\.body), [editor.text])
+        await store.refreshFromStorage()
+        XCTAssertEqual(store.plainNotes.map(\.body), [editor.text])
+    }
+
+    func testConflictShowsStoredTitleEvenAfterRefresh() async throws {
+        let note = try await store.createNote(body: "初稿", isEncrypted: false)
+        let entry = try XCTUnwrap(storage.loadIndex()?.entry(for: note.id))
+        let url = root.appendingPathComponent(entry.fileName)
+        let external = MarkdownNoteFile(noteId: note.id, createdAt: note.createdAt,
+            updatedAt: note.updatedAt.addingTimeInterval(0.25), title: "外部标题", body: "外部编辑")
+        try storage.saveMarkdownFile(external, at: url)
+        await store.refreshFromStorage()
+        try await store.updateNote(note, body: "本地编辑")
+        let copy = try XCTUnwrap(store.plainNotes.first { $0.id != note.id })
+        XCTAssertEqual(copy.body, external.body)
+        let copyURL = root.appendingPathComponent("\(copy.id).md")
+        let title = try XCTUnwrap(storage.loadMarkdownFile(at: copyURL).title)
+        XCTAssertTrue(title.hasPrefix("外部标题（冲突副本 "))
+        XCTAssertEqual(store.displayTitle(for: copy), title)
+        await store.refreshFromStorage()
+        XCTAssertEqual(store.displayTitle(for: copy), title)
+        XCTAssertEqual(store.plainNotes.count, 2)
+    }
+
+    func testRepeatedSaveOfIdenticalDiskBodyCreatesNoCopy() async throws {
+        var note = try await store.createNote(body: "初稿", isEncrypted: false)
+        note.updatedAt = note.updatedAt.addingTimeInterval(-5)
+        try await store.updateNote(note, body: "定稿")
+        try await store.updateNote(note, body: "定稿")
+        XCTAssertEqual(store.plainNotes.map(\.body), ["定稿"])
+    }
+
+    func testFailedConflictWritePreservesOriginal() async throws {
+        let note = try await store.createNote(body: "初稿", isEncrypted: false)
+        let entry = try XCTUnwrap(storage.loadIndex()?.entry(for: note.id))
+        let url = root.appendingPathComponent(entry.fileName)
+        let external = MarkdownNoteFile(noteId: note.id, createdAt: note.createdAt,
+            updatedAt: note.updatedAt.addingTimeInterval(5), title: "外部标题", body: "外部编辑")
+        try storage.saveMarkdownFile(external, at: url)
+        storage.beforeWrite = { file in
+            if file.noteId != note.id { throw StorageError.locationUnavailable }
+        }
+        do {
+            try await store.updateNote(note, body: "本地编辑")
+            XCTFail("Expected conflict backup failure")
+        } catch StorageError.locationUnavailable {}
+        XCTAssertEqual(try storage.loadMarkdownFile(at: url).body, external.body)
+    }
+
+    func testUntitledPlainIDFileFallsBackToBody() async throws {
+        let note = try await store.createNote(body: "# 正文标题\n内容", isEncrypted: false, generatesTitle: false)
+        var index = try XCTUnwrap(storage.loadIndex())
+        let entry = try XCTUnwrap(index.entry(for: note.id))
+        let url = root.appendingPathComponent("\(note.id).md")
+        try FileManager.default.moveItem(at: root.appendingPathComponent(entry.fileName), to: url)
+        index.upsert(NoteIndexEntry(noteId: note.id, fileName: url.lastPathComponent, mode: .plain, location: .notes))
+        try storage.saveIndex(index)
+        await store.refreshFromStorage()
+        XCTAssertFalse(store.hasStableTitle(for: note))
+        XCTAssertEqual(store.displayTitle(for: note), "正文标题")
+    }
+
     func testEncryptedIDFileUsesSavedTitleOrSafeFallback() async throws {
         try await store.createKeyFile(at: root.appendingPathComponent("test.snkey"))
         let note = try await store.createNote(body: "# 原标题\n正文", isEncrypted: true)
@@ -155,6 +241,7 @@ final class EncryptedNoteConversionTests: XCTestCase {
 nonisolated private final class ConversionTestStorage: VaultStorage, @unchecked Sendable {
     let containerURL: URL?
     var pendingURL: URL?
+    var beforeWrite: (@Sendable (MarkdownNoteFile) throws -> Void)?
     var isAvailable: Bool { true }
     init(root: URL) throws {
         containerURL = root
@@ -175,6 +262,7 @@ nonisolated private final class ConversionTestStorage: VaultStorage, @unchecked 
         return try MarkdownNoteFile.parse(from: Data(contentsOf: url))
     }
     func saveMarkdownFile(_ file: MarkdownNoteFile, at url: URL) throws {
+        try beforeWrite?(file)
         try file.render().write(to: url, options: .atomic)
     }
 }

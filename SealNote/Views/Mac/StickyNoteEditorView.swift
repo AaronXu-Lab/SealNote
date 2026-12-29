@@ -670,12 +670,12 @@ final class StickyNoteEditorViewModel: ObservableObject {
     @Published private(set) var attachments: [NoteAttachment] = []
     @Published var attachmentNotice: String?
 
-    private let vaultStore = VaultStore.shared
+    private let vaultStore: VaultStore
     private let windowStore = MacNoteWindowStore.shared
     private let settings = SettingsStore.shared
     private let syncStore = SyncStatusStore.shared
     private let isPreview: Bool
-    private var saveTask: Task<Void, Never>?
+    private var bodySession: EditorSession?
     private var copyResetTask: Task<Void, Never>?
     private var modeConversionNoticeTask: Task<Void, Never>?
     private var cancellables = Set<AnyCancellable>()
@@ -691,7 +691,8 @@ final class StickyNoteEditorViewModel: ObservableObject {
         attachments.isEmpty ? 0 : MacAttachmentTrayLayout.occupiedHeight
     }
 
-    init(note: Note, isPreview: Bool = false, startsLocked: Bool = false, initialKeyIssue: Error? = nil) {
+    init(note: Note, isPreview: Bool = false, startsLocked: Bool = false, initialKeyIssue: Error? = nil, vaultStore: VaultStore? = nil) {
+        self.vaultStore = vaultStore ?? .shared
         self.note = note
         self.text = note.body
         self.isPreview = isPreview
@@ -739,7 +740,12 @@ final class StickyNoteEditorViewModel: ObservableObject {
     func textDidChange(_ newText: String) {
         guard !isContentLocked else { return }
         text = newText
-        debouncedSave()
+        guard !isPreview else { return }
+        syncStore.setSyncing()
+        if bodySession == nil {
+            bodySession = makeBodySession()
+        }
+        bodySession?.noteDidChange(body: newText, isEncrypted: note.isEncrypted)
     }
 
     func loadAttachments() {
@@ -861,16 +867,10 @@ final class StickyNoteEditorViewModel: ObservableObject {
     }
 
     private func flushPendingBodySave() async -> Bool {
-        let pendingSave = saveTask
-        pendingSave?.cancel()
-        saveTask = nil
-        _ = await pendingSave?.value
-
         guard !isContentLocked else { return false }
-        let bodySnapshot = text
-        let noteToUpdate = note
-        guard bodySnapshot != noteToUpdate.body else { return true }
-        return await saveSnapshot(bodySnapshot, note: noteToUpdate)
+        guard let bodySession else { return true }
+        await bodySession.flush(reason: .background)
+        return bodySession.lastSaveError == nil
     }
 
     private func showAttachmentNotice(_ message: String) {
@@ -971,6 +971,7 @@ final class StickyNoteEditorViewModel: ObservableObject {
         }
 
         Task {
+            guard await flushPendingBodySave() || isContentLocked else { return }
             do {
                 try await vaultStore.deleteNote(note)
                 forceClose = true
@@ -985,8 +986,12 @@ final class StickyNoteEditorViewModel: ObservableObject {
             syncStore.setSaved()
             return
         }
-        saveTask?.cancel()
-        save()
+        guard !isPreview else {
+            note.body = text
+            syncStore.setSaved()
+            return
+        }
+        Task { _ = await flushPendingBodySave() }
     }
 
     func fitWindowToContent() {
@@ -1000,16 +1005,16 @@ final class StickyNoteEditorViewModel: ObservableObject {
 
     func decryptPermanently() {
         guard note.isEncrypted, !isContentLocked else { return }
-        saveTask?.cancel()
+        bodySession?.cancelPendingDebounce()
         isEncryptionToggling = true
         syncStore.setSyncing()
-        let noteToDecrypt = note
-
         Task { @MainActor [weak self] in
             guard let self else { return }
             defer { self.isEncryptionToggling = false }
             do {
-                let updatedNote = try await self.vaultStore.decryptNotePermanently(noteToDecrypt)
+                guard await self.flushPendingBodySave() else { return }
+                let updatedNote = try await self.vaultStore.decryptNotePermanently(self.note)
+                self.bodySession = nil
                 self.note = updatedNote
                 self.text = updatedNote.body
                 self.isContentLocked = false
@@ -1029,67 +1034,41 @@ final class StickyNoteEditorViewModel: ObservableObject {
         lockContent()
     }
 
-    private func debouncedSave() {
-        guard !isContentLocked else { return }
-        saveTask?.cancel()
-
-        syncStore.setSyncing()
-        let bodyToSave = text
-        let noteToUpdate = note
-
-        saveTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 500_000_000)
-            guard !Task.isCancelled else { return }
-            _ = await self?.saveSnapshot(bodyToSave, note: noteToUpdate)
-        }
-    }
-
-    private func save() {
-        guard !isContentLocked else {
-            syncStore.setSaved()
-            return
-        }
-        guard !isPreview else {
-            note.body = text
-            syncStore.setSaved()
-            return
-        }
-
-        guard text != note.body else {
-            syncStore.setSaved()
-            return
-        }
-
-        syncStore.setSyncing()
-        let bodyToSave = text
-        let noteToUpdate = note
-
-        Task {
-            _ = await saveSnapshot(bodyToSave, note: noteToUpdate)
-        }
-    }
-
-    private func saveSnapshot(_ snapshot: String, note noteToUpdate: Note) async -> Bool {
-        do {
-            try await vaultStore.updateNote(noteToUpdate, body: snapshot, renameIfUntitled: false)
-            if let updatedNote = vaultStore.readableNotes.first(where: { $0.id == noteToUpdate.id }) {
-                note = updatedNote
-                await generateLocalTitleIfNeeded(
-                    for: updatedNote,
-                    body: snapshot,
-                    requiresCompletedFirstLine: true
+    // Sticky windows already own a persisted note. Debounce, explicit save and
+    // close must all join the same drain, including while a disk write is suspended.
+    private func makeBodySession() -> EditorSession {
+        EditorSession(
+            initialNote: note,
+            initialBody: text,
+            initialEncrypted: note.isEncrypted,
+            create: { _, _ in throw EditorSessionError.noteCreationFailed },
+            update: { [weak self, vaultStore] baseline, body in
+                do {
+                    let saved = try await vaultStore.updateNote(baseline, body: body, renameIfUntitled: false)
+                    self?.note = saved
+                    if self?.text == body { self?.syncStore.setSaved() }
+                    return saved
+                } catch {
+                    if let self, self.isKeyIssue(error) {
+                        self.presentKeyIssue(error)
+                    } else {
+                        self?.syncStore.setFailed(message: error.localizedDescription)
+                    }
+                    throw error
+                }
+            },
+            convert: { [vaultStore] note, body, mode in
+                try await vaultStore.updateNoteMode(note, body: body, mode: mode)
+            },
+            discardEmpty: { [vaultStore] note, body in
+                try await vaultStore.discardEmptyNote(note, body: body)
+            },
+            generateTitle: { [weak self] saved, body, completed in
+                await self?.generateLocalTitleIfNeeded(
+                    for: saved, body: body, requiresCompletedFirstLine: completed
                 )
             }
-            syncStore.setSaved()
-            return true
-        } catch {
-            if isKeyIssue(error) {
-                presentKeyIssue(error)
-                return false
-            }
-            syncStore.setFailed(message: error.localizedDescription)
-            return false
-        }
+        )
     }
 
     private func lockContent() {
@@ -1104,7 +1083,7 @@ final class StickyNoteEditorViewModel: ObservableObject {
             return
         }
 
-        saveTask?.cancel()
+        bodySession?.cancelPendingDebounce()
         isEncryptionToggling = true
         syncStore.setSyncing()
 
@@ -1119,11 +1098,14 @@ final class StickyNoteEditorViewModel: ObservableObject {
             guard let self else { return }
             defer { self.isEncryptionToggling = false }
             do {
-                let result = try await self.vaultStore.encryptNoteForEditing(noteToEncrypt, body: bodyToEncrypt)
+                // Do not flush pending plaintext to disk just before encryption.
+                await self.bodySession?.waitForActiveSave()
+                let result = try await self.vaultStore.encryptNoteForEditing(self.note, body: self.text)
+                self.bodySession = nil
                 self.recordCryptoEvent("note_encryption_finished", noteId: noteToEncrypt.id, start: start)
                 self.note = result.note
                 self.ciphertextPreview = result.ciphertext
-                self.text = bodyToEncrypt
+                self.text = result.note.body
                 self.isContentLocked = true
                 self.syncStore.setSaved()
                 self.showModeConversionNotice(.encrypted)
@@ -1142,7 +1124,7 @@ final class StickyNoteEditorViewModel: ObservableObject {
 
     private func temporarilyLockContent() {
         guard note.isEncrypted, !isContentLocked else { return }
-        saveTask?.cancel()
+        bodySession?.cancelPendingDebounce()
         ciphertextPreview = ""
         isContentLocked = true
         syncStore.setSaved()
@@ -1160,6 +1142,7 @@ final class StickyNoteEditorViewModel: ObservableObject {
             do {
                 let decrypted = try await self.vaultStore.decryptEncryptedNoteBody(noteToDecrypt)
                 self.recordCryptoEvent("note_decryption_finished", noteId: noteToDecrypt.id, start: start)
+                self.bodySession = nil
                 self.note = Note(
                     id: noteToDecrypt.id,
                     body: decrypted,
@@ -1253,7 +1236,7 @@ final class StickyNoteEditorViewModel: ObservableObject {
     }
 
     private func handleWindowWillClose() {
-        saveTask?.cancel()
+        bodySession?.cancelPendingDebounce()
         guard !isContentLocked else {
             syncStore.setSaved()
             return
@@ -1276,27 +1259,12 @@ final class StickyNoteEditorViewModel: ObservableObject {
     }
 
     private func saveAndGenerateLocalTitleOnClose(snapshot: String) {
-        let noteToUpdate = note
-        syncStore.setSyncing()
-
         Task {
-            let didSave: Bool
-            if snapshot == noteToUpdate.body {
-                syncStore.setSaved()
-                didSave = true
+            if let bodySession {
+                await bodySession.close()
             } else {
-                didSave = await saveSnapshot(snapshot, note: noteToUpdate)
+                await generateLocalTitleIfNeeded(for: note, body: snapshot, requiresCompletedFirstLine: false)
             }
-
-            guard didSave,
-                  let savedNote = vaultStore.readableNotes.first(where: { $0.id == noteToUpdate.id }) else {
-                return
-            }
-            await generateLocalTitleIfNeeded(
-                for: savedNote,
-                body: snapshot,
-                requiresCompletedFirstLine: false
-            )
         }
     }
 
@@ -1336,9 +1304,10 @@ final class StickyNoteEditorViewModel: ObservableObject {
             return
         }
 
-        saveTask?.cancel()
+        bodySession?.cancelPendingDebounce()
         Task {
             do {
+                await bodySession?.waitForActiveSave()
                 try await vaultStore.discardEmptyNote(note, body: body)
                 syncStore.setSaved()
                 forceClose = true
@@ -1351,6 +1320,7 @@ final class StickyNoteEditorViewModel: ObservableObject {
     private func discardEmptyNote(body: String) {
         Task {
             do {
+                await bodySession?.waitForActiveSave()
                 try await vaultStore.discardEmptyNote(note, body: body)
                 syncStore.setSaved()
             } catch {

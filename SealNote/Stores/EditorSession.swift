@@ -77,6 +77,16 @@ final class EditorSession: ObservableObject {
         }
     }
 
+    #if os(macOS)
+    func cancelPendingDebounce() {
+        debounceTask?.cancel()
+    }
+
+    func waitForActiveSave() async {
+        await drainTask?.value
+    }
+    #endif
+
     func flush(reason: FlushReason) async {
         debounceTask?.cancel()
         guard savedRevision != revision else { return }
